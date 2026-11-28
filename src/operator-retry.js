@@ -33,6 +33,11 @@ export function retryTransition(state, inflight, queue, { principal, reason, pro
     throw new Error("only an admitted, failed full verification can be retried");
   }
   if (state.registry_correction) throw new Error("registry corrections require their own recovery path");
+  // A confidential job's tombstone URL lasts seven days, and the AWS profile's
+  // 24-hour job plus queueing can outlive the source URL; its jobs refuse it.
+  if (state.visibility === "confidential" && profile === "palomar-aws-r7i-16xlarge-v1") {
+    throw new Error("confidential submissions cannot use the AWS execution profile");
+  }
   if (!state.authorization || !state.submitter || !/^[0-9a-f]{40}$/.test(state.commit)) {
     throw new Error("admitted source and authorization are required");
   }

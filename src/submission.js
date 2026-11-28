@@ -164,10 +164,17 @@ export function withdrawnRecord(record, { at, note }) {
 export function newRecord({
   id, repositoryName, commit, owner, submitter, existingId, context, authorization,
   requestedPaths = {}, testSubmission = false, registryCorrection = null,
+  confidential = null,
 }) {
   return {
     schema_version: 1,
     id,
+    // Present only on a confidential record, so a public record keeps exactly
+    // the shape it always had. Visibility is fixed at admission, and every
+    // dispatch and run lookup derives the private caller from it.
+    ...(confidential
+      ? { visibility: "confidential", confidential: { source_sha256: confidential.sourceSha256 } }
+      : {}),
     status: "verifying",
     repository: repositoryName,
     commit,

@@ -1354,6 +1354,7 @@ async function poll() {
   row("Submitted", data.created_at ?? "");
   if (data.preflight_run?.url) row("Preflight run", link(data.preflight_run.url, data.preflight_run.url.split("/").pop()));
   if (data.run?.url) row("Verification run", link(data.run.url, data.run.url.split("/").pop()));
+  if (data.run?.visibility === "private") row("Verification run", `${data.run.id ?? ""} (private run)`);
 
   events.replaceChildren();
   for (const event of data.events ?? []) {
@@ -1428,6 +1429,8 @@ async function poll() {
   withdrawButton.disabled = decisionInFlight || !presentation.withdraw;
   registerWarning.hidden = !presentation.register;
   withdrawWarning.hidden = !presentation.withdraw;
+  // Optional page extensions, served only where they apply, read the same data.
+  document.dispatchEvent(new CustomEvent("palomar-status", { detail: data }));
   registerWarning.textContent = data.mathlib_cache_available === false
     ? `${missingMathlibCacheWarning} ${defaultRegisterWarning}`
     : defaultRegisterWarning;
