@@ -1,6 +1,7 @@
 /** Server-rendered pages. No submitted text is ever interpolated unescaped. */
 
 import { confidentialIntakeOpen } from "./confidential-intake.js";
+import { CONFIDENTIAL_STATUS_SECTION } from "./confidential-ui.js";
 
 export function escape(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -214,7 +215,7 @@ export function intakeForm(
         </p>
       </fieldset>
 
-      ${confidentialIntakeOpen(env) ? `<fieldset id="visibility-choice" aria-describedby="visibility-hint">
+      ${confidentialIntakeOpen(env) && confidential ? `<fieldset id="visibility-choice" aria-describedby="visibility-hint">
         <legend>Visibility</legend>
         <label class="choice">
           <input type="radio" name="visibility" value="public"
@@ -580,6 +581,8 @@ export function statusPage(env) {
       </p>
     </div>
     <p class="hint" id="decision-status" role="status"></p>
+
+${confidentialIntakeOpen(env) ? CONFIDENTIAL_STATUS_SECTION : ""}
 
     <section class="disclosure">
       <h2>Keep this link</h2>

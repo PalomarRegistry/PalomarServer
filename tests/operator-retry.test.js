@@ -29,6 +29,8 @@ test("recovery rejects withdrawn, active, unapproved, unauthorized and occupied 
   assert.equal(retryTransition(state, { open: [] }, queue,
     { ...options, profile: "palomar-aws-r7i-16xlarge-v1" }).state.execution.profile,
   "palomar-aws-r7i-16xlarge-v1");
+  assert.throws(() => retryTransition({ ...state, visibility: "confidential" }, { open: [] }, queue,
+    { ...options, profile: "palomar-aws-r7i-16xlarge-v1" }), /AWS execution profile/);
   assert.throws(() => retryTransition(state, { open: [{ id: "bcdefghijklm", owner: "other", submitter: "user", at: options.at }] }, queue, options));
 });
 
