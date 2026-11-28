@@ -203,7 +203,9 @@ test("confidential intake is refused before any GitHub call where it cannot run 
   delete env.CONFIDENTIAL_RUNS_REPO;
   const response = await browser("/submit", SUBMISSION, env);
   assert.equal(response.status, 400);
-  assert.match(await response.text(), /open only to invited authors/);
+  const text = await response.text();
+  assert.match(text, /Visibility must be public/);
+  assert.doesNotMatch(text, /onfidential/);
   assert.deepEqual(calls, []);
 });
 
@@ -222,16 +224,41 @@ test("the agent route starts a confidential submission without reading the repos
   }
 });
 
-test("the uniform refusal is the same words for every reason", async () => {
+test("while intake is closed, both routes refuse any other visibility without naming the mode", async () => {
   stubGitHub();
   const machine = await (await agent("/api/submit", SUBMISSION, { ...ENV, CONFIDENTIAL_INTAKE: "off" })).json();
   stubGitHub();
   const off = await (await browser("/submit", SUBMISSION, { ...ENV, CONFIDENTIAL_INTAKE: "off" })).text();
-  const { CONFIDENTIAL_REFUSAL } = await import("../src/confidential-intake.js");
-  for (const line of CONFIDENTIAL_REFUSAL.detail) {
-    assert.ok(JSON.stringify(machine).includes(line));
-    assert.ok(off.includes(line));
+  assert.deepEqual(machine.problems, ["Visibility must be public."]);
+  assert.match(off, /Visibility must be public/);
+  assert.doesNotMatch(JSON.stringify(machine) + off, /onfidential/);
+});
+
+test("while intake is closed, confidential routes answer as unknown routes do", async () => {
+  const off = { ...ENV, CONFIDENTIAL_INTAKE: "off" };
+  stubGitHub();
+  const unknown = await worker.fetch(new Request("https://submit.palomar-registry.org/no-such-route"), off);
+  const unknownText = await unknown.text();
+  for (const [method, path] of [
+    ["GET", "/api/cert/a1b2c3d4e5f6"], ["GET", "/api/certificates"], ["POST", "/api/submit-publicly"],
+    ["GET", "/certificate-keys.json"], ["GET", "/confidential-status.js"],
+  ]) {
+    stubGitHub();
+    const response = await worker.fetch(new Request(`https://submit.palomar-registry.org${path}`, { method }), off);
+    assert.equal(response.status, 404, path);
+    assert.equal(await response.text(), unknownText, path);
   }
+  // The status page carries no confidential section or script while closed, and does while open.
+  stubGitHub();
+  const page = await (await worker.fetch(new Request("https://submit.palomar-registry.org/s"), off)).text();
+  assert.doesNotMatch(page, /onfidential/);
+  stubGitHub();
+  const open = await (await worker.fetch(new Request("https://submit.palomar-registry.org/s"), ENV)).text();
+  assert.match(open, /confidential-status\.js/);
+  stubGitHub();
+  const script = await worker.fetch(new Request("https://submit.palomar-registry.org/confidential-status.js"), ENV);
+  assert.equal(script.status, 200);
+  assert.match(await script.text(), /palomar-status/);
 });
 
 /** Begin an agent intake and return its pending secret and challenge. */
@@ -512,7 +539,9 @@ test("the activation switch admits nothing when off, unknown or absent", async (
     const { calls } = stubGitHub();
     const response = await browser("/submit", SUBMISSION, env);
     assert.equal(response.status, 400, String(mode));
-    assert.match(await response.text(), /open only to invited authors/);
+    const text = await response.text();
+    assert.match(text, /Visibility must be public/);
+    assert.doesNotMatch(text, /onfidential/);
     assert.deepEqual(calls.filter((call) => !call.endsWith("/contents/pending")), []);
   }
 });

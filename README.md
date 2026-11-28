@@ -197,7 +197,7 @@ and never appear in the repository:
 | `SOURCE_APP_ID`, `SOURCE_APP_PRIVATE_KEY` | the **Palomar Source** App, from which one read-only token for one repository is minted per confidential intake and dropped, never cached | installed by authors on their own repositories: Contents and Metadata read |
 | `CONFIDENTIAL_R2_ACCESS_KEY_ID`, `CONFIDENTIAL_R2_SECRET_ACCESS_KEY` | an R2 API token that only signs 24-hour presigned reads of confidential tarballs and tombstones for private runs | `palomar-confidential-source`, Object Read only |
 | `CONFIDENTIAL_INVITES` | comma-separated numeric GitHub user ids invited to confidential intake in `invited` mode; optional | — |
-| `CERTIFICATE_SIGNING_KEY` | the Ed25519 key (PKCS#8) that signs confidential certificates; its public half is in `public/certificate-keys.json` and PalomarPolicy `keys/certificates.json` | — |
+| `CERTIFICATE_SIGNING_KEY` | the Ed25519 key (PKCS#8) that signs confidential certificates; its public half is in `src/certificate-keys.json`, served at `/certificate-keys.json` only while confidential intake is open | — |
 | `TOKEN_PEPPER` | so a leaked state repository does not yield live links, and to authenticate short-lived GitHub identity cookies under a domain-separated HMAC key | — |
 
 Each GitHub role needs either its App's ID and key or its static token. The

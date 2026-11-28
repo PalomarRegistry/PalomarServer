@@ -132,6 +132,8 @@ import {
   withdrawConfidential,
 } from "./confidential.js";
 import { readLifecycle } from "./confidential-store.js";
+import { CONFIDENTIAL_STATUS_SCRIPT } from "./confidential-ui.js";
+import certificateKeys from "./certificate-keys.json" with { type: "json" };
 import {
   beginDashboardLogin,
   completeDashboardLogin,
@@ -349,6 +351,12 @@ const REQUIRED_SECRETS = [
 ];
 
 const SUBMIT_ORIGIN = "https://submit.palomar-registry.org";
+
+function isConfidentialRoute(method, pathname) {
+  return (method === "GET" && (pathname.startsWith("/api/cert/") || pathname === "/api/certificates" ||
+    pathname === "/certificate-keys.json" || pathname === "/confidential-status.js")) ||
+    (method === "POST" && pathname === "/api/submit-publicly");
+}
 
 const PAUSED_OPERATIONS = new Set([
   "POST /api/submit",
@@ -685,6 +693,12 @@ async function beginSubmission(request, env, { machine = false } = {}) {
           400,
         );
 
+  // While confidential intake is closed the only visibility is public, and
+  // the refusal says no more than that.
+  const visibilityValue = String(form.get("visibility") ?? "").trim();
+  if (!confidentialIntakeOpen(env) && visibilityValue && visibilityValue !== "public") {
+    return rejected("Visibility must be public.");
+  }
   if (problems.length) return rejected(...problems);
 
   let preflightRepair = null;
@@ -2818,6 +2832,12 @@ export default {
 
       env = await withInstallationTokens(env);
 
+      // While confidential intake is closed, its routes and files answer as
+      // unknown routes do, so nothing about the mode is discoverable.
+      if (isConfidentialRoute(request.method, url.pathname) && !confidentialIntakeOpen(env)) {
+        return html(errorPage(env, "No such page", []), 404);
+      }
+
       // Account moves need a short, observable interval in which state cannot
       // change while the final copy and index rekey are made. Keep status and
       // dashboard reads available, but refuse every route that can mutate the
@@ -3028,6 +3048,14 @@ export default {
                          `Withdraw ${next.id}`, entry.sha);
         if (entry.record.status === "verifying") await release(env, next.id);
         return json({ ok: true });
+      }
+      if (request.method === "GET" && url.pathname === "/certificate-keys.json") {
+        return json(certificateKeys);
+      }
+      if (request.method === "GET" && url.pathname === "/confidential-status.js") {
+        return new Response(CONFIDENTIAL_STATUS_SCRIPT, {
+          headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
+        });
       }
       if (request.method === "GET" && url.pathname.startsWith("/api/cert/")) {
         // Public, and never cached: `withdrawn` must be seen at once.

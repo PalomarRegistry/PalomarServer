@@ -281,7 +281,7 @@ test("presigned URLs follow S3 SigV4 (the AWS reference example)", async () => {
 
 test("the published certificate key list is well formed", async () => {
   const { readFile } = await import("node:fs/promises");
-  const keys = JSON.parse(await readFile(new URL("../public/certificate-keys.json", import.meta.url), "utf8"));
+  const keys = JSON.parse(await readFile(new URL("../src/certificate-keys.json", import.meta.url), "utf8"));
   assert.equal(keys.schema, "palomar-certificate-keys/1");
   for (const key of keys.keys) {
     assert.deepEqual(Object.keys(key).sort(), ["alg", "key_id", "not_before", "public_key", "revoked_at"]);
