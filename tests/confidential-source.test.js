@@ -108,12 +108,14 @@ test("a plain Git tree is fetched once and stored with its SHA-256", async () =>
   assert.equal(calls.length, before);
 });
 
-test("a public repository is fetched without any token", async () => {
+test("a public repository is fetched with the Worker's own token, not a Source App token", async () => {
   const { calls, minted } = stubSource({ repo: { id: 77, private: false, owner: { login: "owner" } } });
   const env = { ...ENV, CONFIDENTIAL_SOURCE: fakeR2() };
   await captureSource(env, { id: "a1b2c3d4e5f6", repository: REPOSITORY, commit: COMMIT, repositoryId: 77 });
   assert.deepEqual(minted, []);
-  assert.ok(calls.filter((call) => call.path.includes("/tarball/")).every((call) => call.auth === null));
+  const tarballs = calls.filter((call) => call.path.includes("/tarball/"));
+  assert.ok(tarballs.length > 0 && tarballs.every((call) => call.auth === `Bearer ${env.GITHUB_TOKEN}`),
+    JSON.stringify(tarballs));
 });
 
 for (const [name, setup, pattern] of [
@@ -232,9 +234,18 @@ test("a missing or malformed lifecycle reads as withdrawn", async () => {
 
 test("the certificate pair carries exactly the contract's fields and verifies", async () => {
   const entries = await readTarGz(githubTarball(PLAIN_PROJECT));
-  const evidence = certificateEvidence(entries, { comparator_config_path: "comparator.json" });
+  const evidence = await certificateEvidence(entries, { comparator_config_path: "comparator.json" });
   assert.equal(evidence.toolchain, "leanprover/lean4:v4.35.0");
   assert.equal(evidence.challengeText, PLAIN_PROJECT["Project/Challenge.lean"]);
+  // With the render's Challenge digest, only the file with exactly that hash will do.
+  const { createHash } = await import("node:crypto");
+  const rendered = createHash("sha256").update(PLAIN_PROJECT["Project/Challenge.lean"]).digest("hex");
+  assert.equal((await certificateEvidence(entries, { comparator_config_path: "comparator.json" }, rendered))
+    .challengeText, PLAIN_PROJECT["Project/Challenge.lean"]);
+  await assert.rejects(
+    certificateEvidence(entries, { comparator_config_path: "comparator.json" }, "0".repeat(64)),
+    /unambiguously/,
+  );
   const lifecycle = newLifecycle({ id: "a1b2c3d4e5f6", repository: REPOSITORY, repositoryId: 77, commit: COMMIT,
     sourceSha256: "f".repeat(64), at: "2026-11-28T00:00:00Z" });
   const payloads = await certificatePayloads({

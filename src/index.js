@@ -120,8 +120,8 @@ import {
   certificatePair,
   certificateStatus,
   confidentialText,
+  confidentialAgentProof,
   confidentialViewer,
-  dailyConfidentialPass,
   discardSource,
   dispatchCleanup,
   promoteHeld,
@@ -348,8 +348,6 @@ const REQUIRED_SECRETS = [
   [["OAUTH_CLIENT_SECRET"]],
 ];
 
-// The second cron in wrangler.jsonc; every other trigger is the ten-minute pass.
-export const DAILY_CRON = "23 3 * * *";
 const SUBMIT_ORIGIN = "https://submit.palomar-registry.org";
 
 const PAUSED_OPERATIONS = new Set([
@@ -754,10 +752,9 @@ async function beginSubmission(request, env, { machine = false } = {}) {
   const technicalTest = relationship === "technical-test";
   const confidential = submission.visibility === "confidential";
 
-  // Who is asking is not known until sign-in, so before it the only checks
-  // are the switch and the route. The browser is the only route: the pilot is
-  // small, and one route is one set of checks.
-  if (confidential && (machine || !confidentialIntakeOpen(env))) {
+  // Who is asking is not known until sign-in (browser) or the gist (agent),
+  // so before it the only check is the switch.
+  if (confidential && !confidentialIntakeOpen(env)) {
     return rejected(...CONFIDENTIAL_REFUSAL.detail);
   }
 
@@ -1845,22 +1842,60 @@ async function verifySubmission(request, env) {
   // checking afterwards meant Palomar's token had already made calls against
   // whatever now answers to that name for a submission it was always going to
   // refuse.
-  const repo = await fetchRepository(env.GITHUB_TOKEN, repository);
-  if (pending.value.repository_id && repo?.id !== pending.value.repository_id) {
-    return json({
-      error: "that repository is not the one this submission began for",
-      attempts_remaining: remaining,
-    }, 409);
+  const confidential = pending.value.visibility === "confidential";
+  let repo = null;
+  let tag;
+  let gist;
+  if (confidential) {
+    // Identity first: nothing is asked about a repository that may be private
+    // until the gist names an account that may submit confidentially, and
+    // every other account gets the one uniform refusal.
+    gist = await challengeGist(env, body.gist_id, challenge, {
+      issuedAt: pending.value.created_at,
+    });
+    if (gist.ok && !confidentialIntakeAllowed(env, gist.principal)) {
+      return json({ error: CONFIDENTIAL_REFUSAL.title, detail: CONFIDENTIAL_REFUSAL.detail }, 403);
+    }
+    if (gist.ok) {
+      let found;
+      try {
+        found = await confidentialAgentProof(env, {
+          repository, commit, challenge, principal: gist.principal,
+        });
+      } catch (error) {
+        if (!(error instanceof SourceUnavailable)) throw error;
+        console.error("confidential-viewer", error.message);
+        return json({
+          error: "Palomar could not read that repository just now",
+          proof_consumed: false,
+          attempts_remaining: remaining,
+        }, 503);
+      }
+      repo = found.repo;
+      tag = repo ? found.tag : {
+        ok: false,
+        reason: "the repository could not be read; a private repository needs the Palomar Source App installed",
+      };
+    } else {
+      tag = { ok: false, reason: "not checked: the gist was refused" };
+    }
+  } else {
+    repo = await fetchRepository(env.GITHUB_TOKEN, repository);
+    if (pending.value.repository_id && repo?.id !== pending.value.repository_id) {
+      return json({
+        error: "that repository is not the one this submission began for",
+        attempts_remaining: remaining,
+      }, 409);
+    }
+    tag = registryCorrection
+      ? { ok: true }
+      : await challengeTag(env.SUBMISSION_TOKEN, repository, challenge, commit);
+    gist = tag.ok
+      ? await challengeGist(env, body.gist_id, challenge, {
+          issuedAt: pending.value.created_at,
+        })
+      : { ok: false };
   }
-
-  const tag = registryCorrection
-    ? { ok: true }
-    : await challengeTag(env.SUBMISSION_TOKEN, repository, challenge, commit);
-  let gist = tag.ok
-    ? await challengeGist(env, body.gist_id, challenge, {
-        issuedAt: pending.value.created_at,
-      })
-    : { ok: false };
   if (registryCorrection && gist.ok && !isTechnicalMaintainer(gist.principal)) {
     gist = {
       ok: false,
@@ -1899,7 +1934,7 @@ async function verifySubmission(request, env) {
           ? "active-technical-team-membership"
           : "separately-attested",
         verified_at: recordedAt(),
-        repository_id: pending.value.repository_id,
+        repository_id: confidential ? repo.id : pending.value.repository_id,
         commit,
         challenge_sha256: await digest(challenge),
         principal: gist.principal,
@@ -2487,7 +2522,8 @@ async function typicalReviewSeconds(env) {
  * C8 withdraw for a confidential submission: tombstone first, then C5
  * `withdrawn`, then the usual scrubbed State withdrawal, then the cleanup
  * job. Every step is idempotent, so pressing again after a failure finishes
- * the job, and the daily pass re-dispatches any cleanup still pending.
+ * the job. The tombstone alone already makes both certificates read
+ * `withdrawn`, and State's daily cleanup run finds any tombstone still pending.
  * Unlike a public withdrawal it is allowed in every status, because it is how
  * the author has Palomar delete what it holds.
  */
@@ -2522,7 +2558,7 @@ async function withdrawConfidentialSubmission(env, entry) {
  *
  * Checked at click time: the confidential record is held, the repository is
  * now public and the same repository, the commit is on its default branch,
- * and the author who proved write access at intake administers it now. The
+ * and the author who proved write access at intake still has it now. The
  * public submission's id is derived from the confidential id, so a second
  * press returns the same submission. Nothing here writes the lifecycle.
  */
@@ -2738,12 +2774,6 @@ export default {
       console.log("maintenance", "scheduled writes paused");
       return;
     }
-    if (event.cron === DAILY_CRON) {
-      // Confidential withdrawal re-dispatch and the hold backstop (part 11.5).
-      if (!env.CONFIDENTIAL_SOURCE) return;
-      await dailyConfidentialPass(await withInstallationTokens(env), SUBMIT_ORIGIN);
-      return;
-    }
     await scheduledMaintenance(await withInstallationTokens(env));
   },
 
@@ -2809,7 +2839,11 @@ export default {
 
       if (request.method === "GET" && url.pathname === "/") {
         const identity = await githubIdentityPrincipal(request, env);
-        return html(intakeForm(env, {}, [], { automaticRecovery: Boolean(identity) }));
+        // The visibility choice is shown only on the invitation link
+        // (`/?visibility=confidential`), so the public form never mentions it.
+        const invitation = url.searchParams.get("visibility") === "confidential"
+          ? { visibility: "confidential" } : {};
+        return html(intakeForm(env, invitation, [], { automaticRecovery: Boolean(identity) }));
       }
       if (request.method === "GET" && url.pathname === "/dashboard/login") {
         return (

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import worker, { DAILY_CRON } from "../src/index.js";
+import worker from "../src/index.js";
 import { digest, statePath } from "../src/submission.js";
 import { publicSubmissionId } from "../src/confidential.js";
 import { readLifecycle } from "../src/confidential-store.js";
@@ -355,43 +355,33 @@ test("withdraw writes the tombstone first, then C5, then State, then dispatches 
   })).status, 200);
 });
 
-test("the daily pass finishes a withdrawal whose Worker died after the tombstone", async () => {
+test("a tombstone alone revokes, even if the Worker died before the lifecycle write", async () => {
   const env = environment();
-  const { store, dispatches, token, id } = await admitted(env);
+  const { store, token, id } = await admitted(env);
   passReview(store, id);
   await bearer(env, token, "/api/submission");
   const anonymousId = (await readLifecycle(env, id)).value.anonymous_id;
+  assert.equal((await readLifecycle(env, id)).value.state, "held");
+  for (const presented of [id, anonymousId]) {
+    const status = await worker.fetch(new Request(`https://submit.palomar-registry.org/api/cert/${presented}`), env);
+    assert.deepEqual(await status.json(), { status: "valid" });
+  }
   // Only the tombstone was written.
   await env.CONFIDENTIAL_SOURCE.put(`conf-tombstones/${id}`, JSON.stringify({
     schema: "palomar-confidential-tombstone/1", id, withdrawn_at: "2026-11-28T00:00:00Z", cleanup: "pending",
   }));
-  // And one finished long ago, which must not be dispatched again.
-  await env.CONFIDENTIAL_SOURCE.put("conf-tombstones/zzzzzzzzzzzz", JSON.stringify({
-    schema: "palomar-confidential-tombstone/1", id: "zzzzzzzzzzzz", withdrawn_at: "2026-11-01T00:00:00Z",
-    cleanup: "done", cleaned_at: "2026-11-01T01:00:00Z",
-  }));
-  dispatches.length = 0;
-  await worker.scheduled({ cron: DAILY_CRON }, env);
+  assert.equal((await readLifecycle(env, id)).value.state, "held");
+  for (const presented of [id, anonymousId]) {
+    const status = await worker.fetch(new Request(`https://submit.palomar-registry.org/api/cert/${presented}`), env);
+    assert.deepEqual(await status.json(), { status: "withdrawn" });
+  }
+  assert.equal((await bearer(env, token, "/api/certificates")).status, 409);
+  // Pressing withdraw again finishes the Server's steps.
+  assert.equal((await bearer(env, token, "/withdraw", {
+    method: "POST", headers: { "sec-fetch-site": "same-origin" },
+  })).status, 200);
   assert.equal((await readLifecycle(env, id)).value.state, "withdrawn");
   assert.equal(env.CONFIDENTIAL_SOURCE.objects.has(`conf-anon/${anonymousId}`), false);
-  assert.deepEqual(dispatches, [{ repository: STATE, workflow: "confidential-cleanup.yml", body: { ref: "main" } }]);
-
-  // Once the job marks it done, the daily pass dispatches nothing.
-  await env.CONFIDENTIAL_SOURCE.put(`conf-tombstones/${id}`, JSON.stringify({
-    schema: "palomar-confidential-tombstone/1", id, withdrawn_at: "2026-11-28T00:00:00Z",
-    cleanup: "done", cleaned_at: "2026-11-28T01:00:00Z",
-  }));
-  dispatches.length = 0;
-  await worker.scheduled({ cron: DAILY_CRON }, env);
-  assert.deepEqual(dispatches, []);
-});
-
-test("the daily pass holds a passed review nobody polled for", async () => {
-  const env = environment();
-  const { store, id } = await admitted(env);
-  passReview(store, id);
-  await worker.scheduled({ cron: DAILY_CRON }, env);
-  assert.equal((await readLifecycle(env, id)).value.state, "held");
 });
 
 async function held(env) {
@@ -433,12 +423,12 @@ test("submit publicly makes one ordinary public submission and never touches C5"
   assert.equal((await readLifecycle(env, id)).etag, before);
 });
 
-test("submit publicly needs an administrator now, through the Source App", async () => {
+test("submit publicly needs push access now, through the Source App", async () => {
   const env = environment();
   const flow = await held(env);
   flow.repo.private = false;
-  stubGitHub({ files: Object.fromEntries(flow.store), repo: flow.repo, permission: "write" });
-  assert.match((await (await submitPublicly(env, flow.token)).json()).error, /Only an administrator/);
+  stubGitHub({ files: Object.fromEntries(flow.store), repo: flow.repo, permission: "read" });
+  assert.match((await (await submitPublicly(env, flow.token)).json()).error, /Only someone with push access/);
   stubGitHub({ files: Object.fromEntries(flow.store), repo: flow.repo, installed: false });
   assert.match((await (await submitPublicly(env, flow.token)).json()).error, /keep it installed/);
 });

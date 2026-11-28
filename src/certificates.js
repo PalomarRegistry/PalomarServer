@@ -67,9 +67,11 @@ const joined = (project, name) => (project ? `${project}/${name}` : name);
  *
  * The Comparator configuration names the Challenge module; its file is the
  * one `.lean` file under the project whose path ends in that module's path.
- * Throws when either cannot be found unambiguously.
+ * When the render has recorded the Challenge's SHA-256, the file must be the
+ * candidate with exactly that hash, so the certificate names the Challenge
+ * that was checked. Throws when either cannot be found unambiguously.
  */
-export function certificateEvidence(entries, requestedPaths) {
+export async function certificateEvidence(entries, requestedPaths, challengeSha256 = null) {
   const files = new Map(entries.filter((entry) => entry.type === "file").map((entry) => [entry.path, entry]));
   const project = requestedPaths?.project_path || "";
   const decode = (entry) => new TextDecoder("utf-8", { fatal: true }).decode(entry.data);
@@ -85,7 +87,14 @@ export function certificateEvidence(entries, requestedPaths) {
   const candidates = [...files.keys()].filter((path) =>
     (!project || path.startsWith(`${project}/`)) && (path === suffix || path.endsWith(`/${suffix}`)));
   const exact = joined(project, suffix);
-  const chosen = candidates.includes(exact) ? exact : candidates.length === 1 ? candidates[0] : null;
+  let chosen = candidates.includes(exact) ? exact : candidates.length === 1 ? candidates[0] : null;
+  if (challengeSha256) {
+    const hashed = [];
+    for (const path of candidates) {
+      if (await sha256Hex(files.get(path).data) === challengeSha256) hashed.push(path);
+    }
+    chosen = hashed.length === 1 ? hashed[0] : null;
+  }
   if (!chosen) throw new Error("the Challenge file could not be found unambiguously");
   const challenge = files.get(chosen);
   if (challenge.size > MAX_CHALLENGE_BYTES) throw new Error("the Challenge file is too large");

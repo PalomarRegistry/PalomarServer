@@ -214,7 +214,7 @@ export function intakeForm(
         </p>
       </fieldset>
 
-      ${confidentialIntakeOpen(env) ? `<fieldset id="visibility-choice" aria-describedby="visibility-hint">
+      ${confidentialIntakeOpen(env) && confidential ? `<fieldset id="visibility-choice" aria-describedby="visibility-hint">
         <legend>Visibility</legend>
         <label class="choice">
           <input type="radio" name="visibility" value="public"

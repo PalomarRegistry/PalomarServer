@@ -196,6 +196,7 @@ and never appear in the repository:
 | `SUBMISSION_APP_ID`, `SUBMISSION_APP_PRIVATE_KEY` | the **Palomar Verification Dispatcher** App, whose installation token replaces `SUBMISSION_TOKEN` | installed on `PalomarSubmission` only: Actions read and write, Metadata read |
 | `SOURCE_APP_ID`, `SOURCE_APP_PRIVATE_KEY` | the **Palomar Source** App, from which one read-only token for one repository is minted per confidential intake and dropped, never cached | installed by authors on their own repositories: Contents and Metadata read |
 | `CONFIDENTIAL_R2_ACCESS_KEY_ID`, `CONFIDENTIAL_R2_SECRET_ACCESS_KEY` | an R2 API token that only signs 24-hour presigned reads of confidential tarballs and tombstones for private runs | `palomar-confidential-source`, Object Read only |
+| `CONFIDENTIAL_INVITES` | comma-separated numeric GitHub user ids invited to confidential intake in `invited` mode; optional | — |
 | `CERTIFICATE_SIGNING_KEY` | the Ed25519 key (PKCS#8) that signs confidential certificates; its public half is in `public/certificate-keys.json` and PalomarPolicy `keys/certificates.json` | — |
 | `TOKEN_PEPPER` | so a leaked state repository does not yield live links, and to authenticate short-lived GitHub identity cookies under a domain-separated HMAC key | — |
 
@@ -208,9 +209,11 @@ it needs one and reuses it until five minutes before it expires. GET reads
 send the last ETag, and GitHub does not count a 304 against the allowance.
 
 Confidential intake (`CONFIDENTIAL_INTAKE`, `off` by default) stays off unless
-the `CONFIDENTIAL_SOURCE` R2 binding and the R2 read token are present. Its
-invite list `src/invited-confidential.json` is a copy of PalomarPolicy's, and
-CI fails when they differ.
+the `CONFIDENTIAL_SOURCE` R2 binding, the R2 read token and the certificate key
+are present. Its invite list is the secret `CONFIDENTIAL_INVITES`,
+comma-separated numeric GitHub user ids, set with `wrangler secret put` and
+never as a variable: a public list would hint at who has an article under
+confidential review. Anything malformed invites nobody.
 
 The checked-in Technical Maintainer ids are the source of truth. Adding or
 removing authority is an ordinary reviewed change to

@@ -19,7 +19,10 @@ import { appJwt } from "./github-app.js";
 import { readTarGz } from "./tar.js";
 
 const API = "https://api.github.com";
-export const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
+// The tarball and its unpacked tar both sit in Worker memory (128 MB), so
+// both are capped well below it.
+export const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
+export const MAX_UNPACKED_BYTES = 32 * 1024 * 1024;
 const SOURCE_PERMISSIONS = { contents: "read", metadata: "read" };
 
 /** A failure that is the submitter's to fix; its text is safe to show them. */
@@ -108,7 +111,7 @@ const ATTRIBUTE_RULE = /(^|\s)-?!?(filter|export-ignore|export-subst)(=|\s|$)/m;
 /**
  * Check the commit's recursive tree and fetch its tarball.
  *
- * `token` is null for a public repository. Returns the tarball bytes and their
+ * `token` is the Worker's own for a public repository. Returns the tarball bytes and their
  * SHA-256; throws SourceRefusal for anything the pilot does not accept.
  */
 export async function fetchPlainSource(token, repository, commit) {
@@ -147,7 +150,8 @@ export async function fetchPlainSource(token, repository, commit) {
   const bytes = await boundedBytes(response.body, MAX_SOURCE_BYTES);
   if (!bytes) throw new SourceRefusal("That commit is too large for a confidential submission.");
 
-  const entries = await readTarGz(bytes);
+  const entries = await readTarGz(bytes, MAX_UNPACKED_BYTES);
+  if (!entries) throw new SourceRefusal("That commit is too large for a confidential submission.");
   const seen = new Set();
   for (const entry of entries) {
     if (entry.type === "directory") continue;

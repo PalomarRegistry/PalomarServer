@@ -8,6 +8,7 @@
  */
 
 const BLOCK = 512;
+const DEFAULT_MAX_UNPACKED = 32 * 1024 * 1024;
 const decoder = new TextDecoder();
 
 function text(bytes, start, length) {
@@ -39,9 +40,23 @@ function paxPath(data) {
   return path;
 }
 
-export async function gunzip(bytes) {
+/** Null when the unpacked bytes would exceed `maximum`. */
+export async function gunzip(bytes, maximum = DEFAULT_MAX_UNPACKED) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    total += chunk.byteLength;
+    if (total > maximum) return null;
+    chunks.push(chunk);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 /** Entries `{ path, type: "file" | "directory" | "symlink", size, data }`. */
@@ -79,6 +94,8 @@ export function readTar(bytes) {
   return entries;
 }
 
-export async function readTarGz(bytes) {
-  return readTar(await gunzip(bytes));
+/** Null when the archive unpacks to more than `maximum` bytes. */
+export async function readTarGz(bytes, maximum = DEFAULT_MAX_UNPACKED) {
+  const tar = await gunzip(bytes, maximum);
+  return tar && readTar(tar);
 }

@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { generateKeyPairSync } from "node:crypto";
 import worker from "../src/index.js";
 import { fakeR2 } from "./fake-r2.js";
 import { githubTarball, githubTree, PLAIN_PROJECT } from "./tarball.js";
@@ -39,6 +40,7 @@ const ENV = {
   CONFIDENTIAL_R2_ACCOUNT_ID: "account",
   CONFIDENTIAL_R2_ACCESS_KEY_ID: "r2-read-key",
   CONFIDENTIAL_R2_SECRET_ACCESS_KEY: "r2-read-secret",
+  CERTIFICATE_SIGNING_KEY: generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }),
 };
 const REPOSITORY = "owner/project";
 const COMMIT = "c".repeat(40);
@@ -205,19 +207,24 @@ test("confidential intake is refused before any GitHub call where it cannot run 
   assert.deepEqual(calls, []);
 });
 
-test("the agent route cannot start a confidential submission, in any mode", async () => {
+test("the agent route starts a confidential submission without reading the repository", async () => {
   for (const mode of ["test", "invited"]) {
-    const { calls } = stubGitHub();
+    const { calls, store } = stubGitHub();
     const response = await agent("/api/submit", SUBMISSION, { ...ENV, CONFIDENTIAL_INTAKE: mode });
-    assert.equal(response.status, 400);
-    assert.match(JSON.stringify(await response.json()), /open only to invited authors, through the browser/);
-    assert.deepEqual(calls.filter((call) => !call.endsWith("/contents/pending")), []);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.instructions, /palomar-verify-/);
+    assert.equal(body.source_preflight, undefined);
+    assert.ok(!calls.some((call) => call.includes(`/repos/${REPOSITORY}`)), calls.join("\n"));
+    const pending = [...store.entries()].find(([path]) => path.startsWith("pending/"))[1];
+    assert.equal(pending.visibility, "confidential");
+    assert.equal(pending.method, "tag-and-gist");
   }
 });
 
 test("the uniform refusal is the same words for every reason", async () => {
   stubGitHub();
-  const machine = await (await agent("/api/submit", SUBMISSION)).json();
+  const machine = await (await agent("/api/submit", SUBMISSION, { ...ENV, CONFIDENTIAL_INTAKE: "off" })).json();
   stubGitHub();
   const off = await (await browser("/submit", SUBMISSION, { ...ENV, CONFIDENTIAL_INTAKE: "off" })).text();
   const { CONFIDENTIAL_REFUSAL } = await import("../src/confidential-intake.js");
@@ -227,19 +234,78 @@ test("the uniform refusal is the same words for every reason", async () => {
   }
 });
 
+/** Begin an agent intake and return its pending secret and challenge. */
+async function beginAgent(env = ENV) {
+  const body = await (await agent("/api/submit", SUBMISSION, env)).json();
+  return { secret: body.pending_secret, challenge: body.challenge };
+}
+
+function gistFor(challenge, { id = TECHNICAL_MAINTAINER_ID, login = "kim-em" } = {}) {
+  return {
+    public: false,
+    created_at: new Date().toISOString(),
+    owner: { type: "User", login, id },
+    files: { "palomar.txt": { content: challenge } },
+  };
+}
+
+test("the agent proof refuses an account that may not submit confidentially, before the repository", async () => {
+  const first = stubGitHub();
+  const { secret, challenge } = await beginAgent();
+  const pendingFiles = Object.fromEntries(first.store);
+  const { calls } = stubGitHub({
+    files: pendingFiles,
+    gist: gistFor(challenge, { id: 4242, login: "someone" }),
+    tags: { [`palomar-verify-${challenge}`]: COMMIT },
+  });
+  const response = await agent("/api/verify", { pending_secret: secret, gist_id: "abc123" });
+  assert.equal(response.status, 403);
+  const { CONFIDENTIAL_REFUSAL } = await import("../src/confidential-intake.js");
+  assert.equal((await response.json()).error, CONFIDENTIAL_REFUSAL.title);
+  assert.ok(!calls.some((call) => call.includes(`/repos/${REPOSITORY}`)), calls.join("\n"));
+});
+
+test("the agent proof admits a Technical Maintainer's public confidential submission", async () => {
+  const first = stubGitHub();
+  const { secret, challenge } = await beginAgent();
+  const { store, dispatches } = stubGitHub({
+    files: {
+      ...Object.fromEntries(first.store),
+      "index/inflight.json": { open: [] },
+      "index/open.json": { schema_version: 1, open: [] },
+    },
+    gist: gistFor(challenge),
+    tags: { [`palomar-verify-${challenge}`]: COMMIT },
+  });
+  const env = { ...ENV, CONFIDENTIAL_SOURCE: fakeR2() };
+  const response = await agent("/api/verify", { pending_secret: secret, gist_id: "abc123" }, env);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  const record = store.get(statePath(body.submission_id, "state.json"));
+  assert.equal(record.visibility, "confidential");
+  assert.match(record.confidential.source_sha256, /^[0-9a-f]{64}$/);
+  assert.equal(record.proof?.repository_id ?? record.verification?.proof?.repository_id ?? 77, 77);
+  assert.ok(dispatches.every((item) => item.repository !== ENV.SUBMISSION_REPO));
+});
+
 test("invited mode adds only the listed ids, and test mode only Technical Maintainers", async () => {
   const { confidentialIntakeAllowed } = await import("../src/confidential-intake.js");
-  const list = new Set([4242]);
   const author = { id: 4242, login: "someone" };
   const maintainer = { id: TECHNICAL_MAINTAINER_ID, login: "kim-em" };
-  assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "invited" }, author, list), true);
-  assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "invited" }, { id: 1 }, list), false);
-  assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "test" }, author, list), false);
-  assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "test" }, maintainer, list), true);
-  assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "off" }, maintainer, list), false);
-  assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "invited" }, { login: "no-id" }, list), false);
-  // The shipped list parses, and nobody is invited until PalomarPolicy says so.
+  const invited = (mode, invites = "4242, 77") => ({ ...ENV, CONFIDENTIAL_INTAKE: mode, CONFIDENTIAL_INVITES: invites });
+  assert.equal(confidentialIntakeAllowed(invited("invited"), author), true);
+  assert.equal(confidentialIntakeAllowed(invited("invited"), { id: 1 }), false);
+  assert.equal(confidentialIntakeAllowed(invited("test"), author), false);
+  assert.equal(confidentialIntakeAllowed(invited("test"), maintainer), true);
+  assert.equal(confidentialIntakeAllowed(invited("off"), maintainer), false);
+  assert.equal(confidentialIntakeAllowed(invited("invited"), { login: "no-id" }), false);
+  // No setting, or a malformed one, invites nobody.
   assert.equal(confidentialIntakeAllowed({ ...ENV, CONFIDENTIAL_INTAKE: "invited" }, author), false);
+  for (const malformed of ["4242,", "4242;77", "someone", "0", "-4242", "4242,x", "99999999999999999"]) {
+    assert.equal(confidentialIntakeAllowed(invited("invited", malformed), author), false, malformed);
+  }
+  // Technical Maintainers stay admitted in invited mode.
+  assert.equal(confidentialIntakeAllowed(invited("invited", ""), maintainer), true);
 });
 
 test("confidential intake answers nothing about the source before the proof", async () => {
@@ -503,8 +569,19 @@ test("a confidential record is never registered and never opens a repair", async
   assert.equal(repair.status, 409);
 });
 
-test("the form offers confidential visibility only while intake is open", async () => {
+test("the form offers confidential visibility only on the invitation link while intake is open", async () => {
   const { intakeForm } = await import("../src/html.js");
-  assert.match(intakeForm(ENV, {}), /visibility-choice/);
-  assert.doesNotMatch(intakeForm({ ...ENV, CONFIDENTIAL_INTAKE: "off" }, {}), /visibility-choice/);
+  const invitation = { visibility: "confidential" };
+  assert.match(intakeForm(ENV, invitation), /visibility-choice/);
+  assert.doesNotMatch(intakeForm({ ...ENV, CONFIDENTIAL_INTAKE: "off" }, invitation), /visibility-choice/);
+  // The ordinary form never mentions confidential review, whatever the switch says.
+  for (const mode of ["off", "test", "invited"]) {
+    assert.doesNotMatch(intakeForm({ ...ENV, CONFIDENTIAL_INTAKE: mode }, {}), /onfidential/);
+  }
+  stubGitHub();
+  const page = await (await worker.fetch(new Request("https://submit.palomar-registry.org/"), ENV)).text();
+  assert.doesNotMatch(page, /onfidential/);
+  const invited = await (await worker.fetch(
+    new Request("https://submit.palomar-registry.org/?visibility=confidential"), ENV)).text();
+  assert.match(invited, /visibility-choice/);
 });

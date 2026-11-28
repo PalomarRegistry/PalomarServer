@@ -5,7 +5,7 @@
  * request or scheduled pass that dies part-way is finished by the next one.
  */
 
-import { readState, repository as fetchRepository } from "./github.js";
+import { challengeTag, readState, repository as fetchRepository } from "./github.js";
 import { isCurrentReview } from "./state-contract.js";
 import { recordedAt, statePath } from "./submission.js";
 import {
@@ -20,14 +20,12 @@ import {
 import {
   anonymousKey,
   certificateKey,
-  confidentialIds,
   createLifecycle,
   ensureTombstone,
   isAnonymousId,
   isConfidentialId,
   LifecycleConflict,
   newLifecycle,
-  pendingTombstones,
   presignGet,
   putOnce,
   readJson,
@@ -84,6 +82,33 @@ export async function confidentialViewer(env, repository, principal, userToken) 
 }
 
 /**
+ * The repository half of the agent path's proof, for a confidential intake.
+ *
+ * As for public agent intake, the challenge tag proves write access and the
+ * gist names the account. A public repository is read exactly as there. A
+ * private one is read through the Source App, which also reads the tag, and
+ * the gist's account must itself have push access, as on the browser path.
+ * `repo` is null when neither can read the repository.
+ */
+export async function confidentialAgentProof(env, { repository, commit, challenge, principal }) {
+  const visible = await fetchRepository(env.GITHUB_TOKEN, repository).catch(() => null);
+  if (visible && visible.private !== true) {
+    return { repo: visible, tag: await challengeTag(env.SUBMISSION_TOKEN, repository, challenge, commit) };
+  }
+  if (!sourceAppConfigured(env)) return { repo: null };
+  const found = await withSourceToken(env, repository, async (token) => {
+    const access = await sourceRepositoryAccess(token, repository, principal);
+    return access && { access, tag: await challengeTag(token, repository, challenge, commit) };
+  });
+  if (!found) return { repo: null };
+  const repo = { id: found.access.repo.id, private: true, owner: found.access.repo.owner };
+  if (!["admin", "write"].includes(found.access.permission)) {
+    return { repo, tag: { ok: false, reason: "the gist's account cannot push to the repository" } };
+  }
+  return { repo, tag: found.tag };
+}
+
+/**
  * C2: read the commit once, check it is a plain Git tree, and store its
  * tarball and a `reviewing` lifecycle. Throws SourceRefusal (the submitter's
  * to fix) or SourceUnavailable (retry). Safe to repeat for the same id.
@@ -95,7 +120,7 @@ export async function captureSource(env, { id, repository, commit, repositoryId 
   let source;
   if (publicRepo && publicRepo.private !== true) {
     if (publicRepo.id !== repositoryId) throw new SourceRefusal("That repository changed during sign-in.");
-    source = await fetchPlainSource(null, repository, commit);
+    source = await fetchPlainSource(env.GITHUB_TOKEN, repository, commit);
   } else {
     source = await withSourceToken(env, repository, async (token) => {
       const repo = await sourceRepository(token, repository);
@@ -161,8 +186,10 @@ async function ensureCertificates(env, lifecycle, record, origin) {
   if (!existing || !(await env.CONFIDENTIAL_SOURCE.head(certificateKey(lifecycle.id, "full")))) {
     const tarball = await env.CONFIDENTIAL_SOURCE.get(sourceKey(lifecycle.id));
     if (!tarball) throw new Error(`${lifecycle.id}: source tarball is missing`);
-    const evidence = certificateEvidence(
-      await readTarGz(new Uint8Array(await tarball.arrayBuffer())), record.requested_paths,
+    const entries = await readTarGz(new Uint8Array(await tarball.arrayBuffer()));
+    if (!entries) throw new Error(`${lifecycle.id}: source tarball unpacks too large`);
+    const evidence = await certificateEvidence(
+      entries, record.requested_paths, record.renderability?.challenge_source_sha256 ?? null,
     );
     anonymousId ??= randomHex(16);
     const signer = await signingKey(env.CERTIFICATE_SIGNING_KEY);
@@ -209,7 +236,7 @@ export async function promoteHeld(env, id, origin, { record = null } = {}) {
   }
 }
 
-/** `valid` only while held; everything else, including unknown, is `withdrawn`. */
+/** `valid` only while held and not tombstoned; everything else, including unknown, is `withdrawn`. */
 export async function certificateStatus(env, presented) {
   let id = presented;
   if (isAnonymousId(presented)) {
@@ -220,12 +247,16 @@ export async function certificateStatus(env, presented) {
   const lifecycle = id ? await readLifecycle(env, id) : null;
   if (lifecycle?.value.state !== "held") return "withdrawn";
   if (isAnonymousId(presented) && lifecycle.value.anonymous_id !== presented) return "withdrawn";
+  // The tombstone is written first on withdrawal, so it alone revokes, even
+  // if the Worker died before the lifecycle write.
+  if (await env.CONFIDENTIAL_SOURCE.head(tombstoneKey(id))) return "withdrawn";
   return "valid";
 }
 
 export async function certificatePair(env, id) {
   const lifecycle = await readLifecycle(env, id);
   if (lifecycle?.value.state !== "held") return null;
+  if (await env.CONFIDENTIAL_SOURCE.head(tombstoneKey(id))) return null;
   const [full, anonymous] = await Promise.all([
     readJson(env, certificateKey(id, "full")),
     readJson(env, certificateKey(id, "anonymous")),
@@ -300,32 +331,6 @@ export async function dispatchCleanup(env, id = null) {
 }
 
 /**
- * The daily pass: finish the Server's withdrawal steps for every tombstone
- * still pending and dispatch cleanup once if there is any, then hold every
- * reviewing submission whose review has passed.
- */
-export async function dailyConfidentialPass(env, origin) {
-  const pending = await pendingTombstones(env);
-  for (const id of pending) {
-    try {
-      await finishWithdrawal(env, id);
-    } catch (error) {
-      console.error("confidential-withdrawal", id, String(error?.message ?? error));
-    }
-  }
-  if (pending.length) await dispatchCleanup(env);
-  for (const id of await confidentialIds(env)) {
-    if (pending.includes(id)) continue;
-    try {
-      await promoteHeld(env, id, origin);
-    } catch (error) {
-      console.error("confidential-hold", id, String(error?.message ?? error));
-    }
-  }
-  return { pending };
-}
-
-/**
  * The public submission's id for a confidential one: derived from the
  * confidential id with the pepper, so a second press finds the first one's
  * submission and nothing public names the confidential id.
@@ -354,13 +359,15 @@ export async function submitPubliclyRefusal(env, lifecycle, principal) {
   }
   const reachable = await commitOnDefaultBranch(env, lifecycle.repository, repo.default_branch, lifecycle.commit);
   if (!reachable) return "The submitted commit must be on the repository's default branch.";
-  if (!sourceAppConfigured(env)) return "Palomar cannot check repository administrators just now.";
+  if (!sourceAppConfigured(env)) return "Palomar cannot check repository access just now.";
   const access = await withSourceToken(env, lifecycle.repository, (token) =>
     sourceRepositoryAccess(token, lifecycle.repository, principal));
   if (!access) {
-    return "Palomar checks you administer the repository through the Palomar Source App; keep it installed until you submit publicly.";
+    return "Palomar checks your push access through the Palomar Source App; keep it installed until you submit publicly.";
   }
-  if (access.permission !== "admin") return "Only an administrator of the repository can submit it publicly.";
+  if (!["admin", "write"].includes(access.permission)) {
+    return "Only someone with push access to the repository can submit it publicly.";
+  }
   return null;
 }
 

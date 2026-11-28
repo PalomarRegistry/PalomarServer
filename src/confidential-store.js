@@ -112,38 +112,6 @@ export async function ensureTombstone(env, id, at) {
   }));
 }
 
-/** Ids of every tombstone whose cleanup is not yet done. */
-export async function pendingTombstones(env) {
-  const pending = [];
-  let cursor;
-  do {
-    const page = await env.CONFIDENTIAL_SOURCE.list({ prefix: "conf-tombstones/", cursor });
-    for (const object of page.objects) {
-      const id = object.key.slice("conf-tombstones/".length);
-      if (!isConfidentialId(id)) continue;
-      const value = await readJson(env, object.key);
-      if (value?.cleanup !== "done") pending.push(id);
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  return pending;
-}
-
-/** Ids of every confidential submission that still has a lifecycle. */
-export async function confidentialIds(env) {
-  const ids = [];
-  let cursor;
-  do {
-    const page = await env.CONFIDENTIAL_SOURCE.list({ prefix: "conf/", delimiter: "/", cursor });
-    for (const prefix of page.delimitedPrefixes ?? []) {
-      const id = prefix.slice("conf/".length, -1);
-      if (isConfidentialId(id)) ids.push(id);
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  return ids;
-}
-
 export function confidentialStoreConfigured(env) {
   return Boolean(env.CONFIDENTIAL_SOURCE && env.CONFIDENTIAL_R2_ACCESS_KEY_ID &&
     env.CONFIDENTIAL_R2_SECRET_ACCESS_KEY && env.CONFIDENTIAL_R2_ACCOUNT_ID);

@@ -9,9 +9,7 @@
   "observability": { "enabled": true },
   // Admission slots are freed here rather than when a submitter's page polls,
   // so a closed tab cannot hold one forever.
-  // The daily one re-dispatches confidential withdrawal cleanup and holds
-  // any confidential submission whose review passed (src/confidential.js).
-  "triggers": { "crons": ["*/10 * * * *", "23 3 * * *"] },
+  "triggers": { "crons": ["*/10 * * * *"] },
   "routes": [{ "pattern": "submit.palomar-registry.org/*", "zone_name": "palomar-registry.org" }],
   "assets": { "directory": "./public", "binding": "ASSETS" },
   // Refuses an intake before it can spend a GitHub call, so a loop against the
@@ -40,9 +38,9 @@
     "CONFIDENTIAL_RUNS_REPO": "PalomarRegistry/PalomarConfidentialRuns",
     "CONFIDENTIAL_VERIFY_WORKFLOW": "verify.yml",
     // The single switch for confidential intake (contract v3.1, C1):
-    // off | test (Technical Maintainers) | invited (adds the ids in
-    // src/invited-confidential.json). Anything else reads as off. Public
-    // intake is unaffected by every value.
+    // off | test (Technical Maintainers) | invited (adds the ids in the
+    // secret CONFIDENTIAL_INVITES, comma-separated numeric GitHub user ids).
+    // Anything else reads as off. Public intake is unaffected by every value.
     "CONFIDENTIAL_INTAKE": "off",
     // The account whose R2 S3 endpoint presigns confidential source reads.
     // The read-only token is the secrets CONFIDENTIAL_R2_ACCESS_KEY_ID and
