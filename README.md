@@ -232,6 +232,11 @@ server is internet-facing and takes untrusted input: a leaked secret would
 become a way to forge mechanical verification. Neither token needs admin
 anywhere, and neither can touch `PalomarDatabase`.
 
+Each credential's dashboard name, scopes, storage and rotation are recorded in
+the [Palomar credential inventory](https://github.com/PalomarRegistry/PalomarPolicy/blob/main/docs/infrastructure.md#credentials).
+A pull request that adds, removes or re-scopes a secret here updates that
+inventory in the same pull request.
+
 ## The verification run
 
 Dispatching a workflow does not return a run id, so the server finds the run it
@@ -693,7 +698,10 @@ configuration and must equal the `account_id` pinned in `wrangler.jsonc`. The
 Cloudflare dashboard credential stored under the token secret is named exactly
 **palomar worker deployment token**.
 It is not **PalomarDatabaseTools GitHub deploy**, which is a separate credential
-owned by a different repository. **palomar worker deployment token** must not
+owned by a different repository. **palomar worker deployment token** has
+**Account > Workers Scripts > Edit** and **Account > Workers R2 Storage >
+Read**; Wrangler needs the R2 read permission to upload a version of a Worker
+that has an R2 binding, and the deploy job fails without it. It must not
 have **Workers Routes: Edit**: this deployment deliberately uploads and promotes
 versions without changing the existing route. Before uploading a version, CI
 reapplies the reviewed Worker hostname policy; it then uploads and promotes
