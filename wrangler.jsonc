@@ -41,7 +41,7 @@
     // off | test (Technical Maintainers) | invited (adds the ids in the
     // secret CONFIDENTIAL_INVITES, comma-separated numeric GitHub user ids).
     // Anything else reads as off. Public intake is unaffected by every value.
-    "CONFIDENTIAL_INTAKE": "off",
+    "CONFIDENTIAL_INTAKE": "test",
     // The account whose R2 S3 endpoint presigns confidential source reads.
     // The read-only token is the secrets CONFIDENTIAL_R2_ACCESS_KEY_ID and
     // CONFIDENTIAL_R2_SECRET_ACCESS_KEY; certificates are signed with the
