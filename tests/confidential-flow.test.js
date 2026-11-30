@@ -477,9 +477,9 @@ test("confidential intake stays off when R2 or its read token is missing", async
     delete env[name];
     assert.equal(confidentialIntakeOpen(env), false, name);
   }
-  // The default switch is off.
+  // Temporarily test, for the end-to-end test; switched back to off right after.
   const wrangler = (await import("node:fs")).readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-  assert.match(wrangler, /"CONFIDENTIAL_INTAKE": "off"/);
+  assert.match(wrangler, /"CONFIDENTIAL_INTAKE": "test"/);
 });
 
 test("a hold interrupted by a withdrawal leaves no anonymous mapping behind", async () => {
