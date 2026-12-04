@@ -9,6 +9,7 @@ const RESTORATION_ISSUE_FORM =
 const PRICE_SCHEDULES = new Map([
   ["gpt-5.6-sol-2026-08-10", "official https://developers.openai.com/api/docs/models/gpt-5.6-sol; broker estimates are not billing authority"],
   ["gpt-5.6-sol-2026-08-21+gpt-6-sol-2026-09-22", "official https://developers.openai.com/api/docs/pricing; broker estimates are not billing authority"],
+  ["gpt-5.6-sol-2026-08-21+gpt-6-sol-2026-09-22+gpt-6.2-sol-2026-11-17", "official https://developers.openai.com/api/docs/pricing; broker estimates are not billing authority"],
 ]);
 const DEFINITIONS = {
   submission: "one non-test durable submissions/<id>/state.json record",
