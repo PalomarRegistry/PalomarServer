@@ -44,6 +44,14 @@ workflow: its preparation scans all sources, and execution confirms headers
 with Lean before builds. Registry metadata corrections retain their existing
 source validation path.
 
+## Tau Ceti pins
+
+A project that depends on Tau Ceti must pin it at a commit named by a Tau Ceti
+toolchain tag (such as `v4.36.0`) or a nightly snapshot tag `main-YYYY-MM-DD`.
+The newest snapshot is the last line of
+`git ls-remote --tags https://github.com/TauCetiProject/TauCeti 'main-*'`.
+Any other Tau Ceti commit fails preparation with `dependency.untagged_pin`.
+
 ## Mechanical preflight
 
 Before `POST /api/submit`, run Palomar's complete reusable workflow at
