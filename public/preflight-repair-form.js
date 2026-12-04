@@ -422,7 +422,7 @@ export function createPreflightRepairForm({ container, fields, status }) {
     const inputs = [...wrapper.querySelectorAll('[data-part="code"]')];
     const source = taxonomy(field);
     const values = inputs.map((input) => input.value.trim());
-    let complete = inputs.length >= 1 && inputs.length <= (field.endsWith("arxiv") ? 2 : 8);
+    let complete = inputs.length >= 1 && inputs.length <= classificationMaximum(field);
     for (const [position, input] of inputs.entries()) {
       complete = setValidity(input, classificationProblem(
         input.value.trim(), source.index, source.ready,

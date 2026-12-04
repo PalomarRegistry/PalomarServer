@@ -87,3 +87,28 @@ test("the correction contract rejects fields outside the public metadata allowli
   value.metadata.repository = "other/repository";
   assert.throws(() => normalizeRegistryCorrection(value), /unsupported fields/);
 });
+
+test("a correction accepts every classification count a registered entry can carry", () => {
+  const classified = {
+    ...baseline,
+    classification: { arxiv: ["cs.CC", "math.CO", "cs.LO"], msc2020: [] },
+  };
+  const metadata = correctableMetadata(classified);
+  assert.deepEqual(metadata.classification, classified.classification);
+  metadata.title = "Correct title";
+  const result = registryCorrectionDelta(correction(metadata), classified);
+  assert.deepEqual(result.changed_fields, ["title"]);
+  assert.deepEqual(result.metadata.classification.arxiv, ["cs.CC", "math.CO", "cs.LO"]);
+});
+
+test("a correction still bounds its classification counts", () => {
+  for (const [arxiv, msc2020] of [
+    [[], ["03B35"]],
+    [Array.from({ length: 9 }, (_, index) => `cs.X${index}`), ["03B35"]],
+    [["math.LO"], Array.from({ length: 9 }, (_, index) => `03B${10 + index}`)],
+  ]) {
+    const value = correction();
+    value.metadata.classification = { arxiv, msc2020 };
+    assert.throws(() => normalizeRegistryCorrection(value), /must contain between/);
+  }
+});
