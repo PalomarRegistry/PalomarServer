@@ -364,6 +364,16 @@ press it, that is fine; deciding for them is not.
   These refusals happen after `/api/verify` has
   accepted and consumed the proof: follow its `restart` instruction and begin a
   new submission when capacity is available.
+- Palomar does not verify or review the same submission twice. If the same
+  GitHub account already has a submission of the same repository, commit,
+  project path, Comparator configuration, formalization metadata path and
+  existing Palomar ID that is still in progress, has a review ready, is being
+  registered, or is waiting for operators to rerun a failed review,
+  `/api/verify` answers 409 `This has already been submitted` with
+  `"proof_consumed": true` and `existing_submission_id`. Do not start again:
+  follow that submission with the access token it was given, or ask your user
+  to recover its link by signing in at `/submissions`. Change the commit or
+  configuration if you meant to submit something different.
 - There is also an interval between starting one submission and starting the
   next. A 429 that says you started one too recently says how long to wait;
   wait that long rather than probing for the boundary.
