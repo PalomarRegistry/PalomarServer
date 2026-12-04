@@ -377,7 +377,7 @@ export function registryCorrectionForm(env, values = {}, problems = []) {
           <label for="correction-arxiv">arXiv codes</label>
           <textarea id="correction-arxiv" rows="2" required aria-describedby="correction-classification-hint"></textarea>
           <label for="correction-msc2020">MSC 2020 codes</label>
-          <textarea id="correction-msc2020" rows="3" required aria-describedby="correction-classification-hint"></textarea>
+          <textarea id="correction-msc2020" rows="3" aria-describedby="correction-classification-hint"></textarea>
           <p class="hint" id="correction-classification-hint">One code per line.</p>
         </fieldset>
 

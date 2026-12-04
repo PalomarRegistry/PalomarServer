@@ -1,5 +1,7 @@
 /** Closed contract for an exceptional Palomar-maintainer metadata correction. */
 
+import { CLASSIFICATION_MAXIMUM, CLASSIFICATION_MINIMUM } from "./classification-limits.js";
+
 export const REGISTRY_CORRECTION_SCHEMA_VERSION = 1;
 export const REGISTRY_CORRECTION_KIND = "palomar-maintainer";
 export const MAX_CORRECTION_EXPLANATION = 4_000;
@@ -95,9 +97,13 @@ function contributors(value, label) {
   });
 }
 
-function classifications(value, label, maximum) {
-  if (!Array.isArray(value) || value.length < 1 || value.length > maximum) {
-    throw new TypeError(`${label} must contain between one and ${maximum} codes`);
+// A correction must accept every classification a registered entry can carry,
+// so it reads the same generated bounds as intake rather than its own copy.
+function classifications(value, label, field) {
+  const minimum = CLASSIFICATION_MINIMUM.get(field);
+  const maximum = CLASSIFICATION_MAXIMUM.get(field);
+  if (!Array.isArray(value) || value.length < minimum || value.length > maximum) {
+    throw new TypeError(`${label} must contain between ${minimum} and ${maximum} codes`);
   }
   const result = value.map((item, index) => text(item, `${label}[${index}]`, 32, { oneLine: true }));
   if (new Set(result).size !== result.length) throw new TypeError(`${label} contains duplicates`);
@@ -178,8 +184,16 @@ function normalizedMetadata(value) {
     abstract: text(value.abstract, "registry correction metadata.abstract", 10_000),
     authors: people(value.authors, "registry correction metadata.authors"),
     classification: {
-      arxiv: classifications(classification.arxiv, "registry correction metadata.classification.arxiv", 2),
-      msc2020: classifications(classification.msc2020, "registry correction metadata.classification.msc2020", 8),
+      arxiv: classifications(
+        classification.arxiv,
+        "registry correction metadata.classification.arxiv",
+        "classification.arxiv",
+      ),
+      msc2020: classifications(
+        classification.msc2020,
+        "registry correction metadata.classification.msc2020",
+        "classification.msc2020",
+      ),
     },
     provenance: {
       responsible_maintainers: people(

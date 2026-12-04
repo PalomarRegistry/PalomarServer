@@ -7,13 +7,18 @@ import { writeFile } from "node:fs/promises";
 
 import policy from "../browser/preflight-policy.json" with { type: "json" };
 
-const entries = Object.entries(policy.formalization.classification_cardinality)
-  .map(([name, [, maximum]]) => `  ["classification.${name}", ${maximum}],`);
+const cardinality = Object.entries(policy.formalization.classification_cardinality);
+const entries = (index) => cardinality
+  .map(([name, bounds]) => `  ["classification.${name}", ${bounds[index]}],`)
+  .join("\n");
 
 const module = `// Generated from browser/preflight-policy.json by
 // tools/build-classification-limits.js. Run \`npm run build:preflight\`.
+export const CLASSIFICATION_MINIMUM = new Map([
+${entries(0)}
+]);
 export const CLASSIFICATION_MAXIMUM = new Map([
-${entries.join("\n")}
+${entries(1)}
 ]);
 `;
 
