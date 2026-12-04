@@ -5,12 +5,15 @@ import { inflightOpen, reviewerOpen } from "./state-contract.js";
 import { readStateSnapshot, commitStateSnapshot } from "./github.js";
 import { RATE_RESET_INDEX_PATH, rateResetQueue } from "./rate-reset.js";
 
-// The AWS profile's runner exists only while a Technical Maintainer has launched
-// one (PalomarSubmission ops/aws-runner), so it is reachable here and never from
-// the automatic resource retry.
+// The operator-only profiles' runners exist only while a Technical Maintainer
+// has provided one (PalomarSubmission ops/aws-runner, ops/baif-runner), so they
+// are reachable here and never from the automatic resource retry.
+export const OPERATOR_ONLY_PROFILES = new Set([
+  "palomar-aws-r7i-16xlarge-v1", "palomar-baif-c8a-48xlarge-v1",
+]);
 export const EXECUTION_PROFILES = new Set([
   "palomar-standard-v1", "palomar-namespace-16x32-v1", "palomar-namespace-32x64-v1",
-  "palomar-aws-r7i-16xlarge-v1",
+  ...OPERATOR_ONLY_PROFILES,
 ]);
 
 export function retryTransition(state, inflight, queue, { principal, reason, profile, attempt, at }) {
@@ -33,10 +36,10 @@ export function retryTransition(state, inflight, queue, { principal, reason, pro
     throw new Error("only an admitted, failed full verification can be retried");
   }
   if (state.registry_correction) throw new Error("registry corrections require their own recovery path");
-  // A confidential job's tombstone URL lasts seven days, and the AWS profile's
-  // 24-hour job plus queueing can outlive the source URL; its jobs refuse it.
-  if (state.visibility === "confidential" && profile === "palomar-aws-r7i-16xlarge-v1") {
-    throw new Error("confidential submissions cannot use the AWS execution profile");
+  // A confidential job's tombstone URL lasts seven days, and an operator-only
+  // profile's 24-hour job plus queueing can outlive the source URL; its jobs refuse it.
+  if (state.visibility === "confidential" && OPERATOR_ONLY_PROFILES.has(profile)) {
+    throw new Error("confidential submissions cannot use an operator-only execution profile");
   }
   if (!state.authorization || !state.submitter || !/^[0-9a-f]{40}$/.test(state.commit)) {
     throw new Error("admitted source and authorization are required");
