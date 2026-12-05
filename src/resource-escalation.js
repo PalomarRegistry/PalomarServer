@@ -7,11 +7,12 @@ import { inflightOpen, reviewerOpen, StateContractError } from "./state-contract
 
 export const DEFAULT_PROFILE = "palomar-namespace-16x32-v1";
 export const LARGER_PROFILE = "palomar-namespace-32x64-v1";
-export const RESOURCE_CONTACT = "Contact Kim Morrison (@kim-em on GitHub) with the workflow URL to request " +
-  "access to larger runners. Automatic resource retries require an allowlisted GitHub account; " +
+export const ZULIP_CHANNEL_URL = "https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar";
+export const RESOURCE_CONTACT = "Ask in the #Palomar channel on the Lean Zulip (" + ZULIP_CHANNEL_URL + "), " +
+  "with the workflow URL, to request access to larger runners. Automatic resource retries require an allowlisted GitHub account; " +
   "repeatedly submitting the same commit will not grant access.";
 export const LARGER_CONTACT = "The larger-runner attempt also reached a resource limit. " +
-  "Contact Kim Morrison (@kim-em on GitHub) with the workflow URL for help. " +
+  "Ask in the #Palomar channel on the Lean Zulip (" + ZULIP_CHANNEL_URL + "), with the workflow URL, for help. " +
   "Automatic escalation stops after one retry.";
 
 export function validatePolicy(value) {

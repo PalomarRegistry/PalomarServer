@@ -2016,7 +2016,7 @@ async function verifySubmission(request, env) {
       return json({
         error: "submission intake outcome is unknown",
         proof_consumed: "unknown",
-        retry: "Do not retry automatically; ask the registry operator to inspect State.",
+        retry: "Do not retry automatically; ask in the #Palomar channel on the Lean Zulip (https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar) for an operator to inspect State.",
         attempts_remaining: remaining,
       }, 503);
     }
@@ -2403,7 +2403,7 @@ async function completeSubmission(request, env) {
       console.error("browser-admission", error.message);
       return identified(html(
         errorPage(env, "Submission intake outcome is unknown", [
-          "Do not start another submission yet; ask the registry operator to inspect State.",
+          "Do not start another submission yet; ask in the #Palomar channel on the Lean Zulip (https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar) for an operator to inspect State.",
         ]),
         503,
         { "set-cookie": await intakeCookie(nonce, null, { clear: true }) },
@@ -2520,7 +2520,7 @@ async function completeSubmissionChoice(request, env) {
     if (error instanceof StateUpdateOutcomeError) {
       console.error("submission-choice", error.message);
       return html(errorPage(env, "Submission intake outcome is unknown", [
-        "Do not make another choice yet; ask the registry operator to inspect State.",
+        "Do not make another choice yet; ask in the #Palomar channel on the Lean Zulip (https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar) for an operator to inspect State.",
       ]), 503);
     }
     const contractFailure = isDurableContractError(error);
@@ -3449,7 +3449,8 @@ export default {
                 status: "failed",
                 explanation: (
                   "Palomar could not retrieve the repair request. Update formalization.yaml " +
-                  "manually, or ask an operator to inspect this submission."
+                  "manually, or ask in the #Palomar channel on the Lean Zulip (https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar) for an " +
+                  "operator to inspect this submission."
                 ),
               }
             : null,

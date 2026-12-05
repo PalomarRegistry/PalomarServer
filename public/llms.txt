@@ -15,6 +15,14 @@ is the only way in. The registry itself is at https://palomar-registry.org.
 Nothing about eligibility, metadata, or scoring is restated here. If this file
 and the policy disagree, the policy is right.
 
+## Questions go to the Palomar channel on Zulip
+
+When your user needs a person, they should ask in the #Palomar channel on the
+Lean Zulip: https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar
+Give the repository, the commit and the GitHub run link. Never post the status
+page link or the `access_token`: either one reads the private review and can
+register or withdraw the submission. Do not contact maintainers individually.
+
 ## Lean source requirements
 
 Before requesting intake, ensure every regular committed Lean source file uses
@@ -391,7 +399,8 @@ press it, that is fine; deciding for them is not.
   `"proof_consumed": false`, and the same pending secret and required proof
   artifacts may be retried after the service is repaired, subject to the response's
   `attempts_remaining`. An explicitly `"unknown"` outcome must not be retried
-  automatically: ask the registry operator to inspect State first.
+  automatically: ask in the #Palomar channel on the Lean Zulip for an operator
+  to inspect State first.
 - Errors on the `/api/` routes come back as JSON `{"error": "..."}` with a
   meaningful status, sometimes with `problems` or `detail` beside it. An unknown
   path, a wrong method, and an unhandled failure give you an HTML page instead,
