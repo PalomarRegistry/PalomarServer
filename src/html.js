@@ -431,8 +431,11 @@ export function submissionsPage(
   { submissions = [], pending = null, nonce = null, problems = [] } = {},
 ) {
   const emptyRecovery = !pending && submissions.length === 0;
+  const duplicate = pending && submissions.some((submission) => submission.duplicate);
   const title = emptyRecovery
     ? "There are no submissions still in progress for this GitHub account."
+    : duplicate
+    ? "This has already been submitted"
     : "Your submissions in progress";
   const trouble = problems.length
     ? `<section class="disclosure problems-block" role="alert">
@@ -443,7 +446,7 @@ export function submissionsPage(
   const rows = submissions.map((submission) => {
     const sameRepository = pending &&
       String(submission.repository).toLowerCase() === String(pending.repository).toLowerCase();
-    const replacement = sameRepository && submission.replaceable
+    const replacement = !duplicate && sameRepository && submission.replaceable
       ? `<form method="post" action="/submission-choice">
                <input type="hidden" name="state" value="${escape(nonce)}">
                <input type="hidden" name="replace_id" value="${escape(submission.id)}">
@@ -451,6 +454,21 @@ export function submissionsPage(
                <p class="hint warning">This withdraws the earlier submission and cannot be undone.</p>
              </form>`
       : "";
+    if (submission.duplicate) {
+      return `<li class="disclosure">
+          <h2>${escape(submission.repository)}</h2>
+          <dl class="details">
+            <dt>Submission</dt><dd><code>${escape(submission.id)}</code></dd>
+            <dt>Commit</dt><dd><code>${escape(submission.commit)}</code></dd>
+            <dt>Status</dt><dd>${escape(submission.statusLabel)}</dd>
+          </dl>
+          <p class="hint">
+            You already submitted this repository, commit and configuration.
+            Palomar does not verify or review the same submission twice.
+          </p>
+          <p><a href="/s#${escape(submission.token)}">Open this submission</a></p>
+        </li>`;
+    }
     return `<li class="disclosure">
           <h2>${escape(submission.repository)}</h2>
           <dl class="details">
@@ -469,7 +487,7 @@ export function submissionsPage(
     submission.replaceable &&
     String(submission.repository).toLowerCase() === String(pending.repository).toLowerCase()
   );
-  const continueNew = pending && !sameReplaceable
+  const continueNew = pending && !sameReplaceable && !duplicate
     ? `<section class="disclosure">
          <h2>Start the new submission</h2>
          <p>
@@ -484,6 +502,13 @@ export function submissionsPage(
     : "";
   const intro = emptyRecovery
     ? ""
+    : duplicate
+    ? `<p class="lede">
+         GitHub identified you. You already have a submission of exactly this
+         repository, commit and configuration, so Palomar has not started another.
+         Open it below. To change anything, submit a new commit or a different
+         configuration.
+       </p>`
     : pending
     ? `<p class="lede">
          GitHub identified you. Before Palomar starts another submission, choose whether

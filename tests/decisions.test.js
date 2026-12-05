@@ -2907,6 +2907,40 @@ test("replacing a same-repository submission atomically withdraws the old and ad
   assert.ok(stub.store.has(`index/tokens/${old.token_sha256}.json`));
 });
 
+test("the browser choice points to an identical reviewed submission instead of starting it", async () => {
+  const nonce = "5".repeat(64);
+  const pendingPath = `pending/${await digest(nonce)}.json`;
+  const old = currentSubmission({
+    status: "review-ready",
+    commit: PENDING.commit,
+    requested_paths: { project_path: "", comparator_config_path: "", formalization_metadata_path: "" },
+    existing_id: null,
+  });
+  const stub = stubOAuth({
+    push: true,
+    reviewer: { schema_version: 1, open: [old.id] },
+    files: {
+      [pendingPath]: PENDING,
+      [statePath(old.id, "state.json")]: old,
+      [`index/tokens/${old.token_sha256}.json`]: { id: old.id },
+    },
+  });
+  const page = await callback(nonce);
+  assert.equal(page.status, 200);
+  const body = await page.text();
+  assert.match(body, /<h1>This has already been submitted<\/h1>/);
+  assert.match(body, /Open this submission/);
+  assert.doesNotMatch(body, /start-new-submission/);
+  assert.doesNotMatch(body, /name="replace_id"/);
+
+  // A crafted replacement of the identical record is refused as well.
+  const response = await chooseSubmission(nonce, old.id);
+  assert.equal(response.status, 409);
+  assert.match(await response.text(), /already been submitted/);
+  assert.equal(stub.store.get(statePath(old.id, "state.json")).status, "review-ready");
+  assert.equal(stub.dispatched.length, 0);
+});
+
 test("a refused replacement leaves the old submission and its slot intact", async () => {
   const nonce = "3".repeat(64);
   const pendingPath = `pending/${await digest(nonce)}.json`;
@@ -4192,6 +4226,91 @@ test("a challenge cannot be spent twice", async () => {
   assert.equal(second.status, 404, "a spent challenge admitted a second submission");
 });
 
+test("an identical open or reviewed submission is not admitted twice", async () => {
+  const stub = stubAgent();
+  const admit = async (overrides = {}) => {
+    const begun = await agentSubmit(overrides);
+    stub.state.tag = { exists: true, sha: overrides.commit ?? "1".repeat(40) };
+    stub.state.gist = { exists: true, content: begun.challenge };
+    return agentVerify({ pending_secret: begun.pending_secret, gist_id: "abc123" });
+  };
+  const first = await (await admit()).json();
+  const recordPath = `submissions/${first.submission_id}/state.json`;
+  const settle = async (status) => {
+    stub.store.set(recordPath, { ...stub.store.get(recordPath), status });
+    stub.store.set("index/inflight.json", { open: [] });
+    stub.store.delete(await agentRatePath());
+  };
+
+  for (const status of ["review-ready", "awaiting-review", "review-failed"]) {
+    await settle(status);
+    const before = stub.written.length;
+    const response = await admit();
+    const body = await response.json();
+    assert.equal(response.status, 409, `${status} admitted an identical submission`);
+    assert.equal(body.error, "This has already been submitted");
+    assert.equal(body.existing_submission_id, first.submission_id);
+    assert.equal(body.proof_consumed, true);
+    assert.match(body.existing_submission, /\/submissions$/);
+    assert.deepEqual(
+      stub.written.slice(before).filter((item) => item.path.includes("submissions/")),
+      [],
+      `${status} duplicate wrote a submission record`,
+    );
+  }
+  assert.equal(stub.dispatched.length, 1, "a duplicate dispatched verification");
+
+  // A different configuration, commit or registration target is new work.
+  await settle("review-ready");
+  assert.equal((await admit({ comparator_config_path: "other.json" })).status, 200);
+  await settle("review-ready");
+  assert.equal((await admit({ commit: "2".repeat(40) })).status, 200);
+
+  // A closed record may be submitted again on purpose.
+  await settle("withdrawn");
+  stub.store.set("index/inflight.json", { open: [] });
+  for (const path of [...stub.store.keys()].filter((path) => path.endsWith("state.json"))) {
+    if (path !== recordPath) {
+      stub.store.set(path, { ...stub.store.get(path), status: "withdrawn" });
+    }
+  }
+  assert.equal((await admit()).status, 200);
+});
+
+test("a submission started after the duplicate check is a retryable conflict", async () => {
+  const stub = stubAgent();
+  const begun = await agentSubmit();
+  stub.state.tag = { exists: true, sha: "1".repeat(40) };
+  stub.state.gist = { exists: true, content: begun.challenge };
+  // Admit nothing first; then, between the duplicate read and the admission
+  // transaction, the same principal gains an open submission.
+  const principalPath = await agentPrincipalPath();
+  const fetchBefore = globalThis.fetch;
+  let reads = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const response = await fetchBefore(url, init);
+    if (String(url).includes("index/principals/") && (init.method ?? "GET") === "GET") {
+      reads += 1;
+      if (reads === 1) {
+        stub.store.set(principalPath, { schema_version: 1, submissions: ["zzzzzzzzzzzz"] });
+        stub.store.set("index/open.json", { schema_version: 1, open: ["zzzzzzzzzzzz"] });
+      }
+    }
+    return response;
+  };
+  try {
+    const response = await agentVerify({
+      pending_secret: begun.pending_secret, gist_id: "abc123",
+    });
+    const body = await response.json();
+    assert.equal(response.status, 409);
+    assert.equal(body.proof_consumed, false);
+    assert.match(body.error, /just started/);
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+});
+
 test("a browser sign-in requests no private visibility and cannot be completed as an agent", async () => {
   // The two intakes prove different things and record different bindings.
   // A pending record must be redeemed by the path that created it.
@@ -4245,9 +4364,14 @@ test("a browser technical test requests no private visibility and the agent path
 
 test("starting a submission doubles the wait, and only registering clears it", async () => {
   const stub = stubAgent();
+  let commits = 0;
+  // Each start is a new commit: an identical one is refused as a duplicate
+  // before the rate limit is consulted.
   const submit = async () => {
-    const begun = await agentSubmit();
-    stub.state.tag = { exists: true, sha: "1".repeat(40) };
+    commits += 1;
+    const commit = String(commits).repeat(40);
+    const begun = await agentSubmit({ commit });
+    stub.state.tag = { exists: true, sha: commit };
     stub.state.gist = { exists: true, content: begun.challenge };
     return agentVerify({ pending_secret: begun.pending_secret, gist_id: "abc123" });
   };

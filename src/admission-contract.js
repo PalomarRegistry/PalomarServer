@@ -252,3 +252,60 @@ export function admissionDecision(open, { owner, submitter }) {
   }
   return { refused: false };
 }
+
+/**
+ * Statuses at which an identical new submission is refused as already
+ * submitted.
+ *
+ * These are the records that are still going to produce, or already hold, a
+ * review of exactly that source: verification and review in progress, a review
+ * ready to read or being registered, and `review-failed`, which Palomar's
+ * operators rerun on the existing record. A second admission would pay for the
+ * same verification and review twice and leave the submitter with two records
+ * to follow. `verification-error`, `dispatch-lost` and `preflight-failed` stay
+ * out: there a fresh admission is still a way forward. Closed records stay out
+ * too: a withdrawn or failed submission may be submitted again on purpose.
+ */
+export const DUPLICATE_HOLDING = new Set([
+  "preflighting",
+  "preflight-reporting",
+  "verifying",
+  "verification-reporting",
+  "awaiting-review",
+  "reviewing",
+  "review-ready",
+  "registration-paused",
+  "review-failed",
+]);
+
+function sourceIdentity(value, paths) {
+  return JSON.stringify([
+    String(value?.repository ?? "").toLowerCase(),
+    String(value?.commit ?? "").toLowerCase(),
+    paths?.project_path || "",
+    paths?.comparator_config_path || "",
+    paths?.formalization_metadata_path || "",
+    value?.existing_id || null,
+    value?.visibility === "confidential" ? "confidential" : "public",
+  ]);
+}
+
+/**
+ * Whether an existing record already covers what `pending` asks for.
+ *
+ * Identical means the same repository (case-insensitively, as GitHub names
+ * it), commit, project path, Comparator configuration, formalization metadata
+ * path, registration target and visibility. Anything that changes what is
+ * verified or reviewed is a different submission. Technical tests and Registry
+ * corrections are never duplicates: maintainers repeat them on purpose.
+ */
+export function duplicateSubmission(record, pending) {
+  if (!record || !pending) return false;
+  if (!DUPLICATE_HOLDING.has(record.status)) return false;
+  if (record.test_submission === true || record.registry_correction) return false;
+  if (pending.authorization_relationship === "technical-test" || pending.registry_correction) {
+    return false;
+  }
+  return sourceIdentity(record, record.requested_paths) ===
+    sourceIdentity(pending, pending.requested_paths);
+}

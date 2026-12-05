@@ -37,6 +37,7 @@ import {
 } from "./html.js";
 import {
   admissionDecision,
+  duplicateSubmission,
   nextRateRecord,
   RateContractError,
   rateDecision,
@@ -1051,7 +1052,7 @@ async function openSubmissionsForPrincipal(env, principal) {
     const principalIndexPath = await principalPath(env, principal.id);
     const principalIndex = await readState(env, principalIndexPath);
     if (principalIndex.sha === null) {
-      return { principalIndexPath, principalIndex, queue: null, entries: [] };
+      return { principalIndexPath, principalIndex, queue: null, considered: [], entries: [] };
     }
     const indexed = principalSubmissions(principalIndex.value, principalIndexPath);
     const queue = await readState(env, OPEN_INDEX_PATH);
@@ -1081,6 +1082,7 @@ async function openSubmissionsForPrincipal(env, principal) {
       principalIndexPath,
       principalIndex,
       queue,
+      considered: current,
       entries: entries.filter((item) => !CLOSED.has(item.entry.value.status)),
     };
   } catch (error) {
@@ -1225,6 +1227,7 @@ async function issueRecoveryLinks(
             status: item.entry.value.status,
             statusLabel: STATUSES[item.entry.value.status] ?? item.entry.value.status,
             replaceable: !CLOSED.has(item.entry.value.status),
+            duplicate: !consumePending && duplicateSubmission(item.entry.value, held),
             token: item.token,
           })),
         },
@@ -1447,6 +1450,16 @@ async function admitSubmission(
     };
   }
   const testSubmission = pending.authorization_relationship === "technical-test";
+  // An identical submission that is still in progress, or already reviewed,
+  // is not admitted again: it would pay for the same verification and review
+  // twice. Only the principal's own open work is read, which is what can be
+  // linked back to. The transaction below rechecks that no open submission of
+  // this principal appeared after this read.
+  const duplicateCheck = proof?.principal?.id && !fixedId
+    ? await openSubmissionsForPrincipal(env, proof.principal)
+    : null;
+  const duplicateOf = duplicateCheck?.entries.find((item) =>
+    duplicateSubmission(item.entry.value, pending)) ?? null;
   // New proofs carry the explicit marker. Accept the existing dedicated proof
   // method too, so a choice page minted by the previous deployment does not
   // suddenly acquire a throttle after this Worker is deployed.
@@ -1618,6 +1631,48 @@ async function admitSubmission(
       const inflight = inflightOpen(files[INFLIGHT_INDEX_PATH]?.value);
       const reviewer = files[OPEN_INDEX_PATH];
       const reviewerIds = reviewerOpen(reviewer?.value);
+      if (duplicateOf) {
+        return {
+          changes: preserveOnRefusal ? [] : [{ path: pendingPath, delete: true }],
+          message: preserveOnRefusal ? "" : "Consume a duplicate submission proof",
+          result: {
+            refused: true,
+            retryable: false,
+            status: 409,
+            title: "This has already been submitted",
+            detail: [
+              `Your submission ${duplicateOf.id} has the same repository, commit and configuration. ` +
+                `Its current status: ${STATUSES[duplicateOf.entry.value.status] ?? duplicateOf.entry.value.status}.`,
+              duplicateOf.entry.value.status === "review-failed"
+                ? "Palomar's operators rerun a failed review on the existing submission, so it does not need to be submitted again."
+                : "Follow that submission instead of starting another one.",
+              "To change anything, submit a new commit or a different configuration.",
+            ],
+            duplicate: { id: duplicateOf.id },
+          },
+        };
+      }
+      if (duplicateCheck && principalIndexPath) {
+        const current = files[principalIndexPath];
+        const principalIds = current.sha === null
+          ? []
+          : principalSubmissions(current.value, principalIndexPath);
+        const unchecked = principalIds.filter((existing) =>
+          reviewerIds.includes(existing) && !duplicateCheck.considered.includes(existing));
+        if (unchecked.length) {
+          return {
+            changes: [],
+            message: "",
+            result: {
+              refused: true,
+              retryable: true,
+              status: 409,
+              title: "Another of your submissions was just started",
+              detail: ["Try again in a moment."],
+            },
+          };
+        }
+      }
       let replaced = null;
       let availableInflight = inflight;
       if (replaceId) {
@@ -1991,7 +2046,20 @@ async function verifySubmission(request, env) {
       }, admitted.status);
     }
     return consumedProofResponse(
-      { error: admitted.title, detail: admitted.detail },
+      {
+        error: admitted.title,
+        detail: admitted.detail,
+        ...(admitted.duplicate
+          ? {
+              existing_submission_id: admitted.duplicate.id,
+              // The agent proof names an account but is not the browser
+              // sign-in that recovery trusts, so no new capability is minted
+              // here. The original access token still works.
+              existing_submission: "Use the access_token returned when it was submitted, " +
+                `or recover a link by signing in with GitHub at ${new URL(request.url).origin}/submissions`,
+            }
+          : {}),
+      },
       admitted.status,
     );
   }
