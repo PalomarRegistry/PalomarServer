@@ -346,8 +346,10 @@ test("aggregate contract identifies missing fields and unsupported versions", ()
 });
 
 
-test("dashboard accepts the mixed Sol price schedule with its matching source", () => {
-  const schedule = "gpt-5.6-sol-2026-08-21+gpt-6-sol-2026-09-22";
+for (const schedule of [
+  "gpt-5.6-sol-2026-08-21+gpt-6-sol-2026-09-22",
+  "gpt-5.6-sol-2026-08-21+gpt-6-sol-2026-09-22+gpt-6.2-sol-2026-11-17",
+]) test(`dashboard accepts the ${schedule} price schedule with its matching source`, () => {
   const report = {
     ...REPORT,
     source: { ...REPORT.source, pricing_schedule: schedule },

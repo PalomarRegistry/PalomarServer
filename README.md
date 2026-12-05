@@ -862,7 +862,10 @@ operator retry cannot reset the automatic retry allowance. There is no 64×128
 Namespace tier enabled. A Technical Maintainer may instead select the
 operator-only `palomar-aws-r7i-16xlarge-v1` profile (64 CPU / 512 GiB) with
 `tools/retry-verification.mjs --profile`, after launching its one-job EC2 runner
-as PalomarSubmission's `ops/aws-runner` describes; no automatic retry selects it.
+as PalomarSubmission's `ops/aws-runner` describes, or the operator-only
+`palomar-baif-c8a-48xlarge-v1` profile (192 shared CPU / 200 GiB on the BAIF
+machine), after spooling its one-job runner as PalomarSubmission's
+`ops/baif-runner` describes; no automatic retry selects either.
 
 The scheduled reconciler queues the retry without requiring an open browser.
 It retains admission capacity until Reviewer has authenticated the failure,
