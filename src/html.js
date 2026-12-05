@@ -40,6 +40,7 @@ export function page(env, title, body, { submitCurrent = false, noIndex = false 
         <a href="${escape(env.SITE_URL)}/about.html">About</a>
         <a href="https://github.com/PalomarRegistry/PalomarPolicy/blob/main/CONTRIBUTING.md">Policy</a>
         <a href="${escape(env.SITE_URL)}/privacy.html">Privacy</a>
+        <a href="https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar">Questions: #Palomar on the Lean Zulip</a>
       </div>
     </footer>
   </body>
@@ -550,6 +551,13 @@ export function statusPage(env) {
       <h2 id="failure-heading">What needs attention</h2>
       <p id="failure-intro"></p>
       <div id="failure-diagnostics"></div>
+      <p class="hint" id="failure-help">
+        If you need help with this, ask in the
+        <a href="https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar">#Palomar channel on the Lean Zulip</a>
+        and give the repository, the commit and the GitHub run link. Do not post
+        the link to this page: anyone with it can read the review and register
+        or withdraw the submission.
+      </p>
       <form id="repair-form" hidden>
         <h3>Palomar can help prepare a pull request for <code>formalization.yaml</code></h3>
         <p id="repair-explanation">

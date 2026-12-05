@@ -874,8 +874,8 @@ commit before the durable dispatcher creates work. Competing writes require
 another pass; withdrawal wins if it precedes the retry commit. A failure is
 never inferred from candidate output, exit code 137 or a generic interrupted job.
 
-Resource failures tell submitters to contact Kim Morrison (@kim-em on GitHub),
-with their workflow URL, to request larger-runner access. Repeated submission
+Resource failures tell submitters to ask in the #Palomar channel on the Lean
+Zulip, with their workflow URL, to request larger-runner access. Repeated submission
 does not grant access. If the larger attempt fails too, it stops for operator
 attention. Manual Technical Maintainer recovery remains available.
 

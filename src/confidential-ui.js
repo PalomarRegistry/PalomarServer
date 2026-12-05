@@ -31,6 +31,12 @@ export const CONFIDENTIAL_STATUS_SECTION = `
         read as withdrawn; review text stays in Palomar&rsquo;s private State
         history.
       </p>
+      <p class="hint">
+        For help with a confidential submission, post no details in public: say
+        in the <a href="https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar">#Palomar
+        channel on the Lean Zulip</a> that you need help with one, and a
+        maintainer will follow up by Zulip direct message.
+      </p>
       <p class="hint" id="confidential-status" role="status"></p>
     </section>
     <script type="module" src="/confidential-status.js"></script>`;

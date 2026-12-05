@@ -16,6 +16,20 @@ test("submission pages use the registry navigation and page structure", () => {
   assert.match(html, /class="footer-brand">Palomar<\/span>/);
 });
 
+test("pages send questions to the Palomar Zulip channel, never to a person", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const zulip = "https://leanprover.zulipchat.com/#narrow/channel/621638-Palomar";
+  assert.ok(html.includes(`<a href="${zulip}">`), "the footer has no Zulip link");
+  assert.ok(statusPage(env).includes('id="failure-help"'), "failures carry no help line");
+  const guide = await readFile(new URL("../public/llms.txt", import.meta.url), "utf8");
+  assert.ok(guide.includes(zulip), "llms.txt has no Zulip link");
+  for (const file of ["../src/html.js", "../src/index.js", "../src/resource-escalation.js",
+    "../public/status.js", "../public/llms.txt"]) {
+    const text = await readFile(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /Kim Morrison|@kim-em|kim@/, `${file} names a person to contact`);
+  }
+});
+
 test("only the submission form marks Submit as the current page", () => {
   const current = /<a class="active" aria-current="page" href="\/">Submit<\/a>/;
   assert.match(intakeForm(env), current);
