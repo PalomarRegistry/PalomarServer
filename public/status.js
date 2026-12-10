@@ -1389,6 +1389,11 @@ async function poll() {
     decisionStatus.textContent = registeredReviewAvailable
       ? "Registered."
       : "Registered. The review recorded with this result is not available on this private page.";
+    decisionStatus.append(
+      " Its registry entry page offers ",
+      link("https://palomar-registry.org/how-to-submit#readme-badge", "a README badge"),
+      " for your repository.",
+    );
   } else if (presentation.review === "interactive") {
     await showReview();
     presentation = statusPresentation(data.status, {
