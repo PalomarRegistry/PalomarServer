@@ -439,6 +439,32 @@ export async function dispatchReviewer(env) {
   return response.ok;
 }
 
+/**
+ * Ask the registration job to run now.
+ *
+ * Registration has its own State workflow, separate from review, so a
+ * submitter's consent wakes that job rather than queueing behind reviews. Its
+ * hourly schedule is the backstop. Without REGISTRATION_WORKFLOW configured,
+ * the review job is asked instead, which is where registration used to run.
+ */
+export async function dispatchRegistrar(env) {
+  if (!env.REGISTRATION_WORKFLOW) return dispatchReviewer(env);
+  const response = await fetch(
+    `${API}/repos/${env.STATE_REPO}/actions/workflows/${env.REGISTRATION_WORKFLOW}/dispatches`,
+    {
+      method: "POST",
+      headers: { ...headers(env.GITHUB_TOKEN), "content-type": "application/json" },
+      body: JSON.stringify({ ref: "main" }),
+    },
+  );
+  if (!response.ok) {
+    // Logged for the same reason as a rejected reviewer dispatch: the
+    // schedule hides a dispatch that always fails.
+    console.warn("registration dispatch rejected", response.status, env.REGISTRATION_WORKFLOW);
+  }
+  return response.ok;
+}
+
 /** Wake the metadata repair worker; its schedule remains the durable backstop. */
 export async function dispatchRepairer(env) {
   if (!env.REPAIR_WORKFLOW) return false;

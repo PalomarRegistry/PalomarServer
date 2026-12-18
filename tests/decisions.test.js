@@ -276,6 +276,43 @@ test("registration consent is recorded, and only by the submitter", async () => 
   assert.equal(state.sha, `sha-${statePath("a1b2c3d4e5f6", "state.json")}`);
 });
 
+test("consent wakes the registration job, not the review job", async () => {
+  const files = await fixture();
+  const { written } = stubState(files);
+  const stateFetch = globalThis.fetch;
+  const dispatched = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/dispatches")) {
+      dispatched.push([path, JSON.parse(init.body)]);
+      return new Response("", { status: 204 });
+    }
+    return stateFetch(url, init);
+  };
+  const env = { ...ENV, REVIEW_WORKFLOW: "reviewer.yml", REGISTRATION_WORKFLOW: "registration.yml" };
+  const response = await worker.fetch(request("/register", "POST"), env);
+  assert.equal(response.status, 200);
+  assert.ok(written.some((item) => item.value.registration_consent === true));
+  assert.deepEqual(dispatched, [[
+    `/repos/${ENV.STATE_REPO}/actions/workflows/registration.yml/dispatches`, { ref: "main" },
+  ]]);
+
+  // Without a registration workflow configured, the review job is asked, as before.
+  dispatched.length = 0;
+  stubState(await fixture());
+  const reviewFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/dispatches")) {
+      dispatched.push(path);
+      return new Response("", { status: 204 });
+    }
+    return reviewFetch(url, init);
+  };
+  await worker.fetch(request("/register", "POST"), { ...ENV, REVIEW_WORKFLOW: "reviewer.yml" });
+  assert.deepEqual(dispatched, [`/repos/${ENV.STATE_REPO}/actions/workflows/reviewer.yml/dispatches`]);
+});
+
 test("a technical-team test can never record registration consent", async () => {
   const { written } = stubState(await fixture({
     test_submission: true,

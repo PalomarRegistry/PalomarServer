@@ -19,6 +19,7 @@ import {
   challengeTag,
   deleteState,
   dispatchRepairer,
+  dispatchRegistrar,
   dispatchReviewer,
   listState,
   readState,
@@ -3243,7 +3244,7 @@ export default {
         await writeState(env, statePath(next.id, "state.json"), next,
                          `Registration consent for ${next.id}`, entry.sha);
         // The submitter has just decided; do not make them wait on a cron.
-        await dispatchReviewer(env).catch(() => false);
+        await dispatchRegistrar(env).catch(() => false);
         return json({ ok: true });
       }
       if (request.method === "POST" && url.pathname === "/api/repair") {
