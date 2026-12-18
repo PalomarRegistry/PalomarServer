@@ -102,8 +102,12 @@ Actions job logs to correct the profile or pinned pipeline revision.
 
 Submit only after the mechanical report says `status: pass`. For an OOM,
 timeout, or incomplete resource report, address the reported condition before
-retrying. A passing preflight is advisory: it does not run Challenge rendering,
-editorial review, or registration, and later runs may differ. Submission
+retrying. If the preflight fails only because GitHub's hosted runner ran out
+of memory or time, you may submit anyway: Palomar's own verification runs on a
+larger machine, and if that also runs out, ask in #Palomar for an operator
+rerun on a larger one. A passing preflight is advisory: it does not run
+Challenge rendering, editorial review, or registration, and later runs may
+differ. Submission
 cooldowns control inference and CI costs and still apply after verification
 errors.
 
