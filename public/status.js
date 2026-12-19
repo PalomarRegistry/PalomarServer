@@ -24,6 +24,7 @@ import {
   actionableVerificationErrors,
   challengeRenderingFailure,
   decisionCopy,
+  reviewTimingNotes,
   statusPresentation,
   verificationRunLocation,
   waitingMessage as waitingStatusMessage,
@@ -110,12 +111,6 @@ const REVIEW_EXPLANATION =
   "account of them, wherever you have written it: module documentation or docstrings " +
   "in the Challenge, the README, or formalization.yaml. It also judges whether the " +
   "result is plausibly interesting to some mathematician.";
-
-function duration(seconds) {
-  const inMinutes = seconds >= 90;
-  const value = Math.round(inMinutes ? seconds / 60 : seconds);
-  return `${value} ${inMinutes ? "minute" : "second"}${value === 1 ? "" : "s"}`;
-}
 
 function el(tag, text) {
   const node = document.createElement(tag);
@@ -1322,20 +1317,7 @@ async function poll() {
     progress.append(el("p", data.registry_correction
       ? "Palomar is binding the mechanically validated metadata change to the active baseline. The baseline editorial review and its warnings will be inherited unchanged; no model review is run."
       : REVIEW_EXPLANATION));
-    const notes = [];
-    if (data.status === "awaiting-review") {
-      notes.push("Palomar has been asked to start it.");
-    }
-    if (data.status === "reviewing" && data.review_started_at) {
-      const elapsed = (Date.now() - Date.parse(data.review_started_at)) / 1000;
-      if (Number.isFinite(elapsed) && elapsed > 0) {
-        notes.push(`Running for ${duration(elapsed)}.`);
-      }
-    }
-    if (data.typical_review_seconds) {
-      notes.push(`Recent reviews have taken about ${duration(data.typical_review_seconds)}.`);
-    }
-    if (notes.length) progress.append(el("p", notes.join(" ")));
+    for (const note of reviewTimingNotes(data)) progress.append(el("p", note));
   }
 
   details.replaceChildren();
