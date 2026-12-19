@@ -331,6 +331,15 @@ A submission is settled at `registered`, `withdrawn`, `verification-failed`,
 `verification-error`, follow the reported next action and wait for the
 submission cooldown before retrying.
 
+Every proof Lean's kernel accepts is also checked by con-ron, an independent
+second kernel, and no other checker decides in its place. If con-ron cannot
+decide because it reached a time, memory, size, fuel or stack limit, Palomar
+retries it once automatically with a much larger stack and time limit. If it
+still cannot decide, the submission ends as a `verification-error` with
+`palomar.second_kernel_inconclusive`. That is Palomar's to examine:
+maintainers are alerted and retry it by hand, so do not change the repository
+or resubmit.
+
 For an ordinary submission, `GET /api/review` tells you whether the automated
 review identified blocking problems and what it asked for; it does
 not distinguish a request for revision from rejection, and inferring either
