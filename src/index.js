@@ -52,6 +52,7 @@ import {
   reconcileRateResets,
 } from "./rate-reset.js";
 import { sourcePreflight } from "./source-preflight.js";
+import { reviewQueue } from "./review-queue.js";
 import { withInstallationTokens } from "./github-app.js";
 import { maybeEscalate, publicFailure } from "./resource-escalation.js";
 import { MAX_PREFLIGHT_REPAIR_BYTES, validateIntake } from "./intake-contract.js";
@@ -2587,7 +2588,8 @@ async function loadByToken(env, token) {
 }
 
 /**
- * How long an automated review has been taking lately, in seconds.
+ * How long an automated review has been taking lately, in seconds, from
+ * starting to finishing. The wait before one starts is `reviewQueue`.
  *
  * Recorded by the reviewer as each review finishes. Absent until one has, so
  * the page says nothing about duration rather than inventing a figure.
@@ -3457,7 +3459,11 @@ export default {
             : null,
           review_started_at: record.review_started_at ?? null,
           review_service_issue: reviewServiceIssue(record),
+          // How long one review runs once it has started, not the wait for it.
           typical_review_seconds: await typicalReviewSeconds(env),
+          // While this submission waits for review: how many are waiting, how
+          // many are ahead of it, and how long recent ones waited to start.
+          review_queue: await reviewQueue(env, record),
           registration_consent: record.registration_consent === true,
           mathlib_cache_available:
             typeof record.mathlib_cache_available === "boolean"

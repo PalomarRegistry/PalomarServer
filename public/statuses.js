@@ -233,3 +233,60 @@ export function actionableVerificationErrors(annotations, steps = []) {
   }
   return messages;
 }
+
+/** A rough duration for prose: seconds, then minutes, then hours. */
+export function duration(seconds) {
+  const [value, unit] = seconds >= 90 * 60
+    ? [Math.round(seconds / 3600), "hour"]
+    : seconds >= 90
+      ? [Math.round(seconds / 60), "minute"]
+      : [Math.round(seconds), "second"];
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
+}
+
+/**
+ * The timing paragraphs under a waiting or running review.
+ *
+ * The wait for a review to start and the time a review takes once started
+ * are separate figures, and each is named as what it is: during a backlog the
+ * first is hours and the second minutes, and showing only the second made a
+ * queued submission look stuck. Each paragraph is omitted when its figure was
+ * not measured.
+ */
+export function reviewTimingNotes(data, now = Date.now()) {
+  const notes = [];
+  const queue = data.status === "awaiting-review" ? data.review_queue : null;
+  if (queue?.waiting > 0) {
+    const waiting = [
+      queue.waiting === 1
+        ? "This is the only submission waiting for review."
+        : `${queue.waiting} submissions are waiting for review, including this one.`,
+    ];
+    if (queue.waiting > 1 && Number.isInteger(queue.ahead)) {
+      waiting.push(queue.ahead === 0
+        ? "This one is next."
+        : `${queue.ahead} ${queue.ahead === 1 ? "is" : "are"} ahead of it.`);
+    }
+    if (queue.typical_wait_seconds > 0) {
+      waiting.push(
+        `Recently, submissions have waited about ${duration(queue.typical_wait_seconds)} ` +
+        "from passing verification to the start of their review.",
+      );
+    }
+    notes.push(waiting.join(" "));
+  } else if (data.status === "awaiting-review") {
+    notes.push("Palomar has been asked to start it.");
+  }
+  const running = [];
+  if (data.status === "reviewing" && data.review_started_at) {
+    const elapsed = (now - Date.parse(data.review_started_at)) / 1000;
+    if (Number.isFinite(elapsed) && elapsed > 0) running.push(`Running for ${duration(elapsed)}.`);
+  }
+  if (data.typical_review_seconds) {
+    running.push(
+      `Once a review starts, recent reviews have taken about ${duration(data.typical_review_seconds)} to finish.`,
+    );
+  }
+  if (running.length) notes.push(running.join(" "));
+  return notes;
+}

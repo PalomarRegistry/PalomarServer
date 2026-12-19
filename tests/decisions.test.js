@@ -1587,6 +1587,129 @@ test("a duration is only claimed once one has been measured", async () => {
   assert.equal((await measured.json()).typical_review_seconds, 300, "the median of what was measured");
 });
 
+test("a waiting submission is told the queue length and the recent wait", async () => {
+  const { forgetReviewQueue } = await import("../src/review-queue.js");
+  const now = Date.now();
+  const ago = (hours) => new Date(now - hours * 3600 * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+  const queued = (id, created, hours) => ({
+    id, status: "awaiting-review", created_at: created,
+    events: [{ at: ago(hours), status: "awaiting-review", note: "Verification success" }],
+  });
+  const reviewed = (id, waitedHours, startedHoursAgo) => ({
+    id, status: "review-ready", created_at: "2026-07-01T00:00:00Z",
+    events: [
+      { at: ago(startedHoursAgo + waitedHours), status: "awaiting-review", note: "Verification success" },
+      { at: ago(startedHoursAgo), status: "reviewing", note: "The automated review is running" },
+      { at: ago(startedHoursAgo - 0.2), status: "review-ready", note: "Review delivered" },
+    ],
+  });
+  const files = await fixture({
+    status: "awaiting-review",
+    events: [{ at: ago(1), status: "awaiting-review", note: "Verification success" }],
+  });
+  const others = [
+    queued("bbbbbbbbbbbb", "2026-07-15T00:00:00Z", 9),
+    queued("cccccccccccc", "2026-08-02T00:00:00Z", 0.5),
+    reviewed("dddddddddddd", 8, 2),
+    reviewed("eeeeeeeeeeee", 12, 5),
+    reviewed("ffffffffffff", 20, 10),
+    // Started more than a week ago, so it says nothing about the current wait.
+    reviewed("gggggggggggg", 0.1, 24 * 9),
+    { id: "hhhhhhhhhhhh", status: "withdrawn", created_at: "2026-07-01T00:00:00Z", events: [] },
+  ];
+  for (const record of others) files[statePath(record.id, "state.json")] = record;
+  files["index/open.json"] = {
+    schema_version: 1,
+    open: ["a1b2c3d4e5f6", ...others.map((record) => record.id)],
+  };
+  files["index/review-timing.json"] = { schema_version: 1, seconds: [600, 720, 900] };
+  stubState(files);
+  forgetReviewQueue();
+  const body = await (await worker.fetch(request("/api/submission"), ENV)).json();
+  assert.deepEqual(body.review_queue, {
+    waiting: 3,
+    ahead: 1,
+    typical_wait_seconds: 12 * 3600,
+  }, "three waiting, the older one first, and the median of the recent waits");
+  assert.equal(body.typical_review_seconds, 720, "the review length is still reported on its own");
+  assert.doesNotMatch(JSON.stringify(body.review_queue), /bbbbbbbbbbbb|cccccccccccc|example/);
+
+  // Not waiting: no queue at all, so the page shows no wait line.
+  const running = await fixture({ status: "reviewing", review_started_at: ago(0.1) });
+  stubState({ ...files, [statePath("a1b2c3d4e5f6", "state.json")]: running[statePath("a1b2c3d4e5f6", "state.json")] });
+  forgetReviewQueue();
+  assert.equal((await (await worker.fetch(request("/api/submission"), ENV)).json()).review_queue, null);
+
+  // An unreadable queue only means the page says less.
+  const broken = await fixture({ status: "awaiting-review" });
+  broken["index/open.json"] = { open: "not a list" };
+  stubState(broken);
+  forgetReviewQueue();
+  const fallback = await worker.fetch(request("/api/submission"), ENV);
+  assert.equal(fallback.status, 200);
+  assert.equal((await fallback.json()).review_queue, null);
+  forgetReviewQueue();
+});
+
+test("the queue summary counts waiting submissions and recent waits only", async () => {
+  const { reviewQueueSummary, reviewWait } = await import("../src/review-queue.js");
+  const now = Date.parse("2026-12-19T12:00:00Z");
+  assert.equal(reviewQueueSummary([{ id: "a", status: "reviewing", events: [] }], { id: "a", now }), null);
+  assert.deepEqual(
+    reviewQueueSummary([{ id: "a", status: "awaiting-review", created_at: "2026-12-19T00:00:00Z" }], { id: "a", now }),
+    { waiting: 1, ahead: 0, typical_wait_seconds: null },
+    "with no review started recently, no wait is claimed",
+  );
+  // A retried review keeps the wait before its first start.
+  assert.deepEqual(reviewWait({ events: [
+    { at: "2026-12-19T00:00:00Z", status: "awaiting-review" },
+    { at: "2026-12-19T02:00:00Z", status: "reviewing" },
+    { at: "2026-12-19T03:00:00Z", status: "awaiting-review" },
+    { at: "2026-12-19T05:00:00Z", status: "reviewing" },
+  ] }).seconds, 2 * 3600);
+  assert.equal(reviewWait({ events: [{ at: "2026-12-19T00:00:00Z", status: "reviewing" }] }), null);
+  assert.equal(reviewWait({ events: [{ at: "nonsense", status: "awaiting-review" },
+                                     { at: "2026-12-19T00:00:00Z", status: "reviewing" }] }), null);
+});
+
+test("the status page separates the wait for a review from its length", async () => {
+  const { reviewTimingNotes } = await import("../public/statuses.js");
+  assert.deepEqual(reviewTimingNotes({
+    status: "awaiting-review",
+    review_queue: { waiting: 4, ahead: 3, typical_wait_seconds: 14 * 3600 },
+    typical_review_seconds: 720,
+  }), [
+    "4 submissions are waiting for review, including this one. 3 are ahead of it. " +
+      "Recently, submissions have waited about 14 hours from passing verification to the start of their review.",
+    "Once a review starts, recent reviews have taken about 12 minutes to finish.",
+  ]);
+  assert.deepEqual(reviewTimingNotes({
+    status: "awaiting-review",
+    review_queue: { waiting: 2, ahead: 1, typical_wait_seconds: null },
+  }), ["2 submissions are waiting for review, including this one. 1 is ahead of it."]);
+  assert.deepEqual(reviewTimingNotes({
+    status: "awaiting-review",
+    review_queue: { waiting: 2, ahead: 0, typical_wait_seconds: null },
+  }), ["2 submissions are waiting for review, including this one. This one is next."]);
+  assert.deepEqual(reviewTimingNotes({
+    status: "awaiting-review",
+    review_queue: { waiting: 1, ahead: 0, typical_wait_seconds: 600 },
+  }), [
+    "This is the only submission waiting for review. Recently, submissions have waited about " +
+      "10 minutes from passing verification to the start of their review.",
+  ]);
+  // Without a queue figure the page claims no wait.
+  assert.deepEqual(reviewTimingNotes({ status: "awaiting-review", review_queue: null }),
+                   ["Palomar has been asked to start it."]);
+  const now = Date.parse("2026-12-19T12:00:00Z");
+  assert.deepEqual(reviewTimingNotes({
+    status: "reviewing",
+    review_started_at: "2026-12-19T11:55:00Z",
+    review_queue: { waiting: 3, ahead: 0, typical_wait_seconds: 3600 },
+    typical_review_seconds: 720,
+  }, now), ["Running for 5 minutes. Once a review starts, recent reviews have taken about 12 minutes to finish."]);
+});
+
 test("an event never claims a status the submission cannot be in", async () => {
   // Reconciliation stamped its events "reconciled", which is not a status
   // anything else recognises, so the timeline disagreed with the record.
@@ -1608,17 +1731,17 @@ test("an event never claims a status the submission cannot be in", async () => {
 test("a duration is written the way a person would say it", async () => {
   // The page said "about 1 seconds", which is two faults at once: the
   // plural, and a figure that came from a test rather than a review.
-  const script = await readFile(new URL("../public/status.js", import.meta.url), "utf8");
-  const duration = new Function(
-    script.slice(script.indexOf("function duration"), script.indexOf("let reviewShown")) +
-      "; return duration;",
-  )();
+  // A queue wait is hours, which read as "840 minutes" before hours existed.
+  const { duration } = await import("../public/statuses.js");
   assert.equal(duration(1), "1 second");
   assert.equal(duration(2), "2 seconds");
   assert.equal(duration(90), "2 minutes");
   assert.equal(duration(60), "60 seconds");
   assert.equal(duration(3600), "60 minutes");
+  assert.equal(duration(90 * 60), "2 hours");
+  assert.equal(duration(14 * 3600), "14 hours");
   assert.doesNotMatch(duration(1), /1 seconds/);
+  assert.doesNotMatch(duration(3600), /1 hours/);
 });
 
 test("the reviewer is asked to run the moment there is work", async () => {

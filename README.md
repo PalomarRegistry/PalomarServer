@@ -430,6 +430,17 @@ silently reconstruct or overwrite it. A missing or malformed queue makes intake
 and affected status transitions unavailable until the reviewer or an operator
 restores it.
 
+The status page of a submission waiting for review also reads this queue and
+its records, at most once every five minutes per isolate, to say how many
+submissions are waiting, how many of them the reviewer takes first (oldest
+`created_at` first, as the reviewer does), and the median wait from passing
+verification to review start over the ten most recent reviews that started in
+the past week. That wait comes from the `awaiting-review` and `reviewing`
+events in the open records, so it covers only reviews still in the queue. It
+is reported as counts and one duration; no other submission is named. A queue
+that cannot be read only removes these lines. `index/review-timing.json`
+remains the separate figure for how long a review runs once it has started.
+
 `index/repairs.json` is a separate durable outbox for submitter-authorized
 metadata repairs. A successful current-policy preliminary check first renders
 the exact project-wide `project.description` that registration would use as the
