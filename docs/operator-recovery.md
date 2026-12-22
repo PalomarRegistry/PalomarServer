@@ -31,3 +31,35 @@ The command leaves the actual dispatch to the durable server outbox.
 Deploy State schema readers and the promoted Reviewer runtime before deploying
 the server or using this command. The verifier workflow must support the new
 execution inputs and attempt-suffixed run name before an operator queues work.
+
+# The shared BAIF trial
+
+`src/baif-shared.js` routes a share of ordinary public admissions to
+`palomar-baif-shared-16x32-v1` (PalomarSubmission `ops/baif-runner/shared`) and
+moves any routed run whose `verify` job no slot has started back to
+`palomar-namespace-16x32-v1`. The switch is the State file
+`config/baif-shared-trial.json` in PalomarSubmissionState:
+
+```json
+{ "schema_version": 1, "percent": 25, "scope": "test", "fallback_minutes": 10 }
+```
+
+`percent` (0 to 100) is the share routed, chosen by a stable digest of the
+submission id. `scope` is `test` (Technical Maintainers' test submissions only)
+or `all`. `fallback_minutes` (5 to 120) is how long a routed job may wait for a
+slot; the ten-minute schedule rounds it up.
+
+Turn it off by committing `"percent": 0`, or by deleting the file. A missing or
+malformed file also reads as off. Nothing new is routed from the next
+admission, and the next maintenance pass (at most ten minutes) moves every
+routed job still waiting for a slot to Namespace. A job a slot already runs is
+left to finish. To stop those too, run `/opt/palomar-runner/shared/ctl stop`
+on the host: their runs then end as lost runners, which the Reviewer reports
+as provider failures, and `tools/retry-verification.mjs` reruns each on
+Namespace.
+
+A fallback writes a new execution that names the routed attempt and run
+(`execution.routed.from_attempt`, `run_id`), dispatches it, and then cancels
+the old run. It uses only the Verification Dispatcher's existing Actions
+permission. Deploy the State validator and Reviewer that accept the profile and
+the `routed` execution before the server, and before creating the file.

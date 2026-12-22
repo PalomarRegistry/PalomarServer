@@ -9,11 +9,20 @@
 import { confidentialRunsConfigured } from "./confidential-intake.js";
 import { confidentialRunInputs } from "./confidential.js";
 import {
+  fallbackDue,
+  fallbackPossible,
+  fallbackProjection,
+  isRoutedToSlots,
+  readTrialConfig,
+} from "./baif-shared.js";
+import {
+  cancelRun,
   deleteState,
   dispatchVerification,
   dispatchReviewer,
   findVerificationRun,
   GitHubError,
+  listRunJobs,
   listState,
   readState,
   writeState,
@@ -234,6 +243,44 @@ export async function release(env, id) {
 }
 
 /**
+ * Move a routed run that no shared BAIF slot has started to Namespace.
+ *
+ * The new execution is committed first, conditionally on the record read in
+ * this pass, then dispatched under the lease that commit took, as a preflight
+ * that passes is. Only then is the old run cancelled: a cancellation that fails
+ * leaves a run whose attempt no longer matches the record, so it can settle
+ * nothing, and a later pass never looks at it again. Answers whether the record
+ * changed, so the caller holds its slot and moves on.
+ */
+async function fallBackFromSlots(env, item, record, phase, run, origin, trial) {
+  if (origin.private || !fallbackPossible(record.value, run, trial)) return false;
+  const jobs = await listRunJobs(env, run.id, { origin });
+  if (!fallbackDue(record.value, run, jobs, trial)) return false;
+  const next = fallbackProjection(record.value, phase, run, {
+    attempt: crypto.randomUUID().replaceAll("-", ""), at: recordedAt(),
+  });
+  try {
+    await writeState(env, statePath(item.id, "state.json"), next,
+                     `Move ${item.id} from the shared BAIF slots to Namespace`, record.sha);
+  } catch (error) {
+    // Another pass changed the record first; it will be looked at again.
+    if (error instanceof GitHubError && [409, 422].includes(error.status)) return true;
+    throw error;
+  }
+  console.log("baif-shared", "fallback", item.id, run.id);
+  try {
+    await dispatchSubmissionVerification(env, next, phase.mode);
+  } catch (error) {
+    // The lease is durable: the ordinary outbox retries after DISPATCH_RETRY_MS.
+    console.error(`${phase.mode}-dispatch`, item.id, error?.stack ?? String(error));
+  }
+  await cancelRun(env, run.id, { origin }).catch((error) => {
+    console.error("baif-shared", "cancel", item.id, run.id, String(error?.stack ?? error));
+  });
+  return true;
+}
+
+/**
  * Free admission slots whose submissions have finished.
  *
  * Slots used to be released only when the submitter's page polled, so closing
@@ -250,6 +297,8 @@ export async function reconcile(env) {
   let reviewerQueueUnavailable = false;
   const dispatchFailures = [];
   const escalationFailures = [];
+  // Read once per pass, and only if some record is routed to the slots.
+  let trial;
   for (const item of open) {
     const record = await readState(env, statePath(item.id, "state.json"));
     if (!record.value) continue;               // vanished: do not hold its slot
@@ -316,6 +365,21 @@ export async function reconcile(env) {
                        `Pin the ${phase.mode} run for ${item.id}`, record.sha);
       still.push(item);
       continue;
+    }
+
+    if (run && run.status !== "completed" && isRoutedToSlots(record.value)) {
+      try {
+        if (trial === undefined) trial = await readTrialConfig(env);
+        if (await fallBackFromSlots(env, item, record, phase, run, origin, trial)) {
+          still.push(item);
+          continue;
+        }
+      } catch (error) {
+        console.error("baif-shared", item.id, error?.stack ?? String(error));
+        dispatchFailures.push(`${item.id}: shared BAIF fallback: ${error}`);
+        still.push(item);
+        continue;
+      }
     }
 
     if (run?.status === "completed") {

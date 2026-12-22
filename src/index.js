@@ -103,6 +103,7 @@ const REPAIR_TAXONOMIES = Object.freeze({
   ),
 });
 const REGISTRY_DATA = "https://data.palomar-registry.org";
+import { readTrialConfig, routedExecution } from "./baif-shared.js";
 import {
   activeSubmissionPhase,
   assertInflightContract,
@@ -1582,6 +1583,14 @@ async function admitSubmission(
     failure_digest: failureDigest,
     edits: earlyRepair.edits,
   } : null;
+  // The shared BAIF trial (src/baif-shared.js) may choose where an ordinary
+  // public verification runs. Read before the transaction: the switch is
+  // advisory, and the reconciliation pass moves a routed job back to Namespace
+  // if the trial is turned off before a slot takes it.
+  const routed = earlyRepair || sourceSha256 || pending.registry_correction ? null
+    : await routedExecution({ ...baseRecord, status: "verifying" }, await readTrialConfig(env), {
+      attempt: crypto.randomUUID().replaceAll("-", ""), at: createdAt,
+    });
   const record = earlyRepair ? {
     ...baseRecord,
     status: "changes-required",
@@ -1597,6 +1606,7 @@ async function admitSubmission(
     // searches for the run and only claims another attempt after the lease.
     dispatch_lease_at: createdAt,
     dispatch_lease_count: 1,
+    ...(routed ? { execution: routed } : {}),
     events: [{ at: createdAt, status: "verifying",
       note: "Preparation and mechanical verification queued",
     }],
