@@ -5791,3 +5791,34 @@ test("a gist that anybody could have found is not identity", async () => {
     assert.match((await response.json()).gist, reason);
   }
 });
+
+test("the shared BAIF trial routes an admission to its profile and dispatches it there", async () => {
+  const stub = stubAgent();
+  const begun = await agentSubmit();
+  stub.state.tag = { exists: true, sha: "1".repeat(40) };
+  stub.state.gist = { exists: true, content: begun.challenge };
+  const inner = globalThis.fetch;
+  const dispatched = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const target = new URL(url);
+    const method = init.method ?? "GET";
+    if (method === "GET" && decodeURI(target.pathname).endsWith("/contents/config/baif-shared-trial.json")) {
+      return Response.json({ sha: "trial", content: Buffer.from(JSON.stringify({
+        schema_version: 1, percent: 100, scope: "all", fallback_minutes: 10,
+      })).toString("base64") });
+    }
+    if (method === "POST" && target.pathname.endsWith("/dispatches")) {
+      dispatched.push(JSON.parse(init.body));
+      return new Response(null, { status: 204 });
+    }
+    return inner(url, init);
+  };
+  const response = await agentVerify({ pending_secret: begun.pending_secret, gist_id: "abc123" });
+  assert.equal(response.status, 200);
+  const record = stub.written.find((item) => item.path.endsWith("state.json"));
+  assert.equal(record.value.execution.profile, "palomar-baif-shared-16x32-v1");
+  assert.deepEqual(record.value.execution.routed, { schema_version: 1, percent: 100 });
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].inputs.execution_profile, "palomar-baif-shared-16x32-v1");
+  assert.equal(dispatched[0].inputs.execution_attempt, record.value.execution.attempt);
+});

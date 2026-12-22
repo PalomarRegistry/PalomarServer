@@ -683,6 +683,34 @@ export async function findVerificationRun(
 }
 
 /**
+ * The jobs of one verification run, for the shared BAIF trial's fallback.
+ *
+ * Only the fields that decide whether a runner holds the job. One page is
+ * every job: the workflow has two.
+ */
+export async function listRunJobs(env, runId, { origin = null } = {}) {
+  if (!Number.isSafeInteger(runId) || runId < 1) throw new Error("invalid run id");
+  const repository = origin?.repository ?? env.SUBMISSION_REPO;
+  const data = await call(env.SUBMISSION_TOKEN, `/repos/${repository}/actions/runs/${runId}/jobs?per_page=100`);
+  return (data?.jobs ?? []).map((job) => ({
+    name: job.name, status: job.status, runner_name: job.runner_name ?? null, created_at: job.created_at,
+  }));
+}
+
+/** Cancel a verification run. The dispatch credential's Actions write covers it. */
+export async function cancelRun(env, runId, { origin = null } = {}) {
+  if (!Number.isSafeInteger(runId) || runId < 1) throw new Error("invalid run id");
+  const repository = origin?.repository ?? env.SUBMISSION_REPO;
+  const response = await fetch(`${API}/repos/${repository}/actions/runs/${runId}/cancel`, {
+    method: "POST", headers: headers(env.SUBMISSION_TOKEN),
+  });
+  // 409: the run already finished, which is what cancelling wanted.
+  if (!response.ok && response.status !== 409) {
+    throw new GitHubError(response.status, (await response.text()).slice(0, 300));
+  }
+}
+
+/**
  * The tag an agent created to prove it can write to the repository.
  *
  * Creating a ref requires `contents: write`, which is the capability the
